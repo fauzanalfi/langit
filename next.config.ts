@@ -1,11 +1,14 @@
 import type { NextConfig } from "next";
 
+const rawBasePath = process.env.NEXT_PUBLIC_BASE_PATH?.trim() ?? "";
+const basePath = rawBasePath && rawBasePath !== "/" ? rawBasePath.replace(/\/+$/, "") : "";
+
 const nextConfig: NextConfig = {
-  cacheComponents: true,
-  partialPrefetching: true,
-  outputFileTracingIncludes: {
-    "/api/wilayah": ["./data/wilayah.json"],
-    "/api/peringatan": ["./data/wilayah.json"],
+  output: "export",
+  ...(basePath ? { basePath } : {}),
+  trailingSlash: true,
+  images: {
+    unoptimized: true,
   },
   turbopack: {
     rules: {

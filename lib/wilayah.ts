@@ -1,12 +1,89 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import type { Village } from "@/lib/types";
 
 type WilayahFile = {
   villages: Array<[string, string, string, string, string, number, number]>;
 };
 
-let villagesPromise: Promise<Village[]> | null = null;
+type IndexedVillage = {
+  village: Village;
+  desa: string;
+  kecamatan: string;
+  kotkab: string;
+  provinsi: string;
+  haystack: string;
+};
+
+const rawBasePath = process.env.NEXT_PUBLIC_BASE_PATH?.trim() ?? "";
+const BASE_PATH = rawBasePath && rawBasePath !== "/" ? rawBasePath.replace(/\/+$/, "") : "";
+const WILAYAH_URL = `${BASE_PATH}/data/wilayah.json`;
+
+export const FEATURED_VILLAGES: readonly Village[] = [
+  {
+    adm4: "31.71.03.1001",
+    desa: "Kemayoran",
+    kecamatan: "Kemayoran",
+    kotkab: "Kota Administrasi Jakarta Pusat",
+    provinsi: "Daerah Khusus Ibukota Jakarta",
+    lat: -6.16472,
+    lon: 106.84538,
+  },
+  {
+    adm4: "32.73.19.1001",
+    desa: "Braga",
+    kecamatan: "Sumur Bandung",
+    kotkab: "Kota Bandung",
+    provinsi: "Jawa Barat",
+    lat: -6.91812,
+    lon: 107.60854,
+  },
+  {
+    adm4: "35.78.07.1001",
+    desa: "Embong Kaliasin",
+    kecamatan: "Genteng",
+    kotkab: "Kota Surabaya",
+    provinsi: "Jawa Timur",
+    lat: -7.26807,
+    lon: 112.74411,
+  },
+  {
+    adm4: "12.71.05.1001",
+    desa: "Kesawan",
+    kecamatan: "Medan Barat",
+    kotkab: "Kota Medan",
+    provinsi: "Sumatera Utara",
+    lat: 3.59279,
+    lon: 98.67619,
+  },
+  {
+    adm4: "51.71.03.1005",
+    desa: "Dauh Puri",
+    kecamatan: "Denpasar Barat",
+    kotkab: "Kota Denpasar",
+    provinsi: "Bali",
+    lat: -8.66482,
+    lon: 115.21702,
+  },
+  {
+    adm4: "73.71.01.1001",
+    desa: "Bontorannu",
+    kecamatan: "Mariso",
+    kotkab: "Kota Makassar",
+    provinsi: "Sulawesi Selatan",
+    lat: -5.16218,
+    lon: 119.40425,
+  },
+  {
+    adm4: "91.71.01.1001",
+    desa: "Gurabesi",
+    kecamatan: "Jayapura Utara",
+    kotkab: "Kota Jayapura",
+    provinsi: "Papua",
+    lat: -2.52644,
+    lon: 140.65689,
+  },
+];
+
+let villagesPromise: Promise<IndexedVillage[]> | null = null;
 
 function normalize(value: string) {
   return value
@@ -17,51 +94,71 @@ function normalize(value: string) {
     .trim();
 }
 
-async function loadVillages() {
+async function loadIndexedVillages() {
   if (!villagesPromise) {
-    villagesPromise = readFile(path.join(process.cwd(), "data", "wilayah.json"), "utf8").then((raw) => {
-      const parsed = JSON.parse(raw) as WilayahFile;
-      return parsed.villages.map(([adm4, desa, kecamatan, kotkab, provinsi, lat, lon]) => ({
-        adm4,
-        desa,
-        kecamatan,
-        kotkab,
-        provinsi,
-        lat,
-        lon,
-      }));
-    });
+    villagesPromise = fetch(WILAYAH_URL)
+      .then(async (response) => {
+        if (!response.ok) {
+          throw new Error("Indeks wilayah belum siap.");
+        }
+        const parsed = (await response.json()) as WilayahFile;
+        return parsed.villages.map(([adm4, desaName, kecamatanName, kotkabName, provinsiName, lat, lon]) => {
+          const desa = normalize(desaName);
+          const kecamatan = normalize(kecamatanName);
+          const kotkab = normalize(kotkabName);
+          const provinsi = normalize(provinsiName);
+          return {
+            village: {
+              adm4,
+              desa: desaName,
+              kecamatan: kecamatanName,
+              kotkab: kotkabName,
+              provinsi: provinsiName,
+              lat,
+              lon,
+            },
+            desa,
+            kecamatan,
+            kotkab,
+            provinsi,
+            haystack: `${desa} ${kecamatan} ${kotkab} ${provinsi}`,
+          };
+        });
+      })
+      .catch((error) => {
+        villagesPromise = null;
+        throw error;
+      });
   }
   return villagesPromise;
 }
 
-export async function findVillage(adm4: string) {
-  const villages = await loadVillages();
-  return villages.find((village) => village.adm4 === adm4) ?? null;
+export function preloadVillages() {
+  void loadIndexedVillages().catch(() => undefined);
 }
 
-export async function searchVillages(query: string, limit = 8) {
+export async function findVillage(adm4: string) {
+  const villages = await loadIndexedVillages();
+  return villages.find((item) => item.village.adm4 === adm4)?.village ?? null;
+}
+
+export async function searchVillages(query: string, limit = 10) {
   const needle = normalize(query);
   if (needle.length < 2) return [];
-  const villages = await loadVillages();
+  const villages = await loadIndexedVillages();
   const scored: Array<{ village: Village; score: number }> = [];
 
-  for (const village of villages) {
-    const desa = normalize(village.desa);
-    const kecamatan = normalize(village.kecamatan);
-    const kotkab = normalize(village.kotkab);
-    const provinsi = normalize(village.provinsi);
-    const haystack = `${desa} ${kecamatan} ${kotkab} ${provinsi}`;
-    if (!haystack.includes(needle)) continue;
+  for (const item of villages) {
+    if (!item.haystack.includes(needle)) continue;
 
     let score = 0;
-    if (desa === needle) score += 100;
-    else if (desa.startsWith(needle)) score += 70;
-    else if (desa.includes(needle)) score += 50;
-    if (kecamatan === needle || kotkab === needle) score += 40;
-    else if (kecamatan.startsWith(needle) || kotkab.startsWith(needle)) score += 25;
-    if (provinsi.startsWith(needle)) score += 10;
-    scored.push({ village, score });
+    if (item.desa === needle) score += 100;
+    else if (item.desa.startsWith(needle)) score += 70;
+    else if (item.desa.includes(needle)) score += 50;
+    if (item.kecamatan === needle || item.kotkab === needle) score += 40;
+    else if (item.kecamatan.startsWith(needle) || item.kotkab.startsWith(needle)) score += 25;
+    if (item.provinsi.startsWith(needle)) score += 10;
+    scored.push({ village: item.village, score });
   }
 
   return scored
@@ -84,51 +181,18 @@ function distanceKm(lat1: number, lon1: number, lat2: number, lon2: number) {
 }
 
 export async function nearestVillage(lat: number, lon: number) {
-  const villages = await loadVillages();
+  const villages = await loadIndexedVillages();
   let best: Village | null = null;
   let bestDistance = Number.POSITIVE_INFINITY;
 
-  for (const village of villages) {
-    const distance = distanceKm(lat, lon, village.lat, village.lon);
+  for (const item of villages) {
+    const distance = distanceKm(lat, lon, item.village.lat, item.village.lon);
     if (distance < bestDistance) {
-      best = village;
+      best = item.village;
       bestDistance = distance;
     }
   }
 
   if (!best || bestDistance > 80) return null;
   return { village: best, distanceKm: Number(bestDistance.toFixed(1)) };
-}
-
-export const FEATURED_PLACES = [
-  { label: "Jakarta", adm4: "31.71.03.1001", query: "Kemayoran", city: "Jakarta" },
-  { label: "Bandung", adm4: "32.73.19.1001", query: "Braga", city: "Bandung" },
-  { label: "Surabaya", adm4: "35.78.07.1001", query: "Embong Kaliasin", city: "Surabaya" },
-  { label: "Medan", adm4: "12.71.05.1001", query: "Kesawan", city: "Medan" },
-  { label: "Denpasar", adm4: "51.71.03.1005", query: "Dauh Puri", city: "Denpasar" },
-  { label: "Makassar", adm4: "73.71.01.1001", query: "Bontorannu", city: "Makassar" },
-  { label: "Jayapura", adm4: "91.71.01.1001", query: "Gurabesi", city: "Jayapura" },
-] as const;
-
-export async function featuredVillages() {
-  const villages = await loadVillages();
-  const results: Village[] = [];
-  for (const place of FEATURED_PLACES) {
-    if (place.adm4) {
-      const exact = villages.find((village) => village.adm4 === place.adm4);
-      if (exact) {
-        results.push(exact);
-        continue;
-      }
-    }
-    const city = normalize(place.city);
-    const query = normalize(place.query);
-    const match =
-      villages.find(
-        (village) => normalize(village.desa) === query && normalize(village.kotkab).includes(city),
-      ) ??
-      villages.find((village) => normalize(village.kotkab).includes(city));
-    if (match) results.push(match);
-  }
-  return results;
 }

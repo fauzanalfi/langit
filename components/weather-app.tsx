@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { RecommendationPanel } from "@/components/recommendation-panel";
+import { WeatherBackdrop } from "@/components/weather-backdrop";
 import { WeatherIcon } from "@/components/weather-icon";
 import type {
   Earthquake,
@@ -33,8 +34,15 @@ import type {
 } from "@/lib/types";
 import { buildRecommendations } from "@/lib/recommendations";
 import { buildSummary } from "@/lib/summary";
-import { themeGradient } from "@/lib/weather-theme";
+import { getEarthquakes, getForecast, getWarningsForLocation, isAdm4 } from "@/lib/bmkg";
+import { getSkyScene, themeGradient } from "@/lib/weather-theme";
 import { cn } from "@/lib/utils";
+import {
+  FEATURED_VILLAGES,
+  nearestVillage,
+  preloadVillages,
+  searchVillages,
+} from "@/lib/wilayah";
 
 const STORAGE_KEY = "langit.location";
 const DEFAULT_ADM4 = "31.71.03.1001";
@@ -122,7 +130,6 @@ export function WeatherApp() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Village[]>([]);
-  const [featured, setFeatured] = useState<Village[]>([]);
   const [searching, setSearching] = useState(false);
   const [locating, setLocating] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -134,19 +141,17 @@ export function WeatherApp() {
       setLoading(true);
       setError(null);
       try {
-        const response = await fetch(`/api/cuaca?adm4=${encodeURIComponent(adm4)}`);
-        const payload = await response.json();
-        if (!response.ok) throw new Error(payload.error ?? "Gagal memuat cuaca");
+        const targetAdm4 = isAdm4(adm4) ? adm4 : DEFAULT_ADM4;
+        const data = await getForecast(targetAdm4, { forceRefresh: reloadKey > 0 });
         if (cancelled) return;
-        const data = payload as ForecastResponse;
         setForecast(data);
         setSelected(data.current);
         setSelectedDay(null);
         storeAdm4(data.location.adm4);
-      } catch (err) {
+      } catch {
         if (!cancelled) {
           setForecast(null);
-          setError(err instanceof Error ? err.message : "Gagal memuat cuaca");
+          setError("Prakiraan BMKG untuk lokasi ini belum bisa diambil.");
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -160,18 +165,32 @@ export function WeatherApp() {
 
   useEffect(() => {
     let cancelled = false;
-    async function loadExtras() {
+    async function loadQuakes() {
       try {
-        const [warningResponse, quakeResponse] = await Promise.all([
-          fetch(`/api/peringatan?adm4=${encodeURIComponent(adm4)}`),
-          fetch("/api/gempa"),
-        ]);
-        if (!cancelled && warningResponse.ok) {
-          const payload = await warningResponse.json();
-          setWarnings(payload.warnings ?? []);
+        const data = await getEarthquakes();
+        if (!cancelled) {
+          setQuakes(data);
         }
-        if (!cancelled && quakeResponse.ok) {
-          setQuakes(await quakeResponse.json());
+      } catch {
+        // Keep existing or empty earthquake state if BMKG feed is unavailable.
+      }
+    }
+    loadQuakes();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const location = forecast?.location;
+    if (!location) return;
+    let cancelled = false;
+    async function loadWarnings() {
+      setWarnings([]);
+      try {
+        const nextWarnings = await getWarningsForLocation(location!);
+        if (!cancelled) {
+          setWarnings(nextWarnings);
         }
       } catch {
         if (!cancelled) {
@@ -179,44 +198,46 @@ export function WeatherApp() {
         }
       }
     }
-    loadExtras();
+    loadWarnings();
     return () => {
       cancelled = true;
     };
-  }, [adm4]);
+  }, [forecast?.location]);
 
   useEffect(() => {
     if (!searchOpen) return;
-    let cancelled = false;
-    async function loadFeatured() {
-      const response = await fetch("/api/wilayah");
-      if (!response.ok || cancelled) return;
-      const payload = await response.json();
-      setFeatured(payload.results ?? []);
-    }
-    loadFeatured();
-    return () => {
-      cancelled = true;
-    };
+    preloadVillages();
   }, [searchOpen]);
 
   useEffect(() => {
     if (!searchOpen) return;
+    let cancelled = false;
     const handle = window.setTimeout(async () => {
-      if (query.trim().length < 2) {
-        setResults([]);
+      const trimmed = query.trim();
+      if (trimmed.length < 2) {
+        if (!cancelled) setResults([]);
         return;
       }
-      setSearching(true);
+      if (!cancelled) setSearching(true);
       try {
-        const response = await fetch(`/api/wilayah?q=${encodeURIComponent(query.trim())}`);
-        const payload = await response.json();
-        setResults(payload.results ?? []);
+        const matches = await searchVillages(trimmed, 10);
+        if (!cancelled) {
+          setResults(matches);
+        }
+      } catch {
+        if (!cancelled) {
+          setResults([]);
+        }
       } finally {
-        setSearching(false);
+        if (!cancelled) {
+          setSearching(false);
+        }
       }
     }, 220);
-    return () => window.clearTimeout(handle);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(handle);
+    };
   }, [query, searchOpen]);
 
   useEffect(() => {
@@ -228,6 +249,7 @@ export function WeatherApp() {
   const gradient = active
     ? themeGradient(active.weather, active.localDatetime)
     : "from-[#1d6fb8] via-[#4aa3dc] to-[#f6d48a]";
+  const skyScene = useMemo(() => getSkyScene(active), [active]);
 
   const daySlots = selectedDay?.slots ?? forecast?.slots ?? [];
   const summary = forecast && active ? buildSummary(forecast.slots, active) : "";
@@ -261,11 +283,10 @@ export function WeatherApp() {
     navigator.geolocation.getCurrentPosition(
       async (position) => {
         try {
-          const response = await fetch(
-            `/api/wilayah?lat=${position.coords.latitude}&lon=${position.coords.longitude}`,
-          );
-          const payload = await response.json();
-          if (!response.ok) throw new Error(payload.error ?? "Lokasi tidak dikenali");
+          const payload = await nearestVillage(position.coords.latitude, position.coords.longitude);
+          if (!payload) {
+            throw new Error("Lokasi ini di luar jangkauan kelurahan Indonesia.");
+          }
           storeAdm4(payload.village.adm4);
           setPickedAdm4(payload.village.adm4);
           setLocationNote(
@@ -287,8 +308,9 @@ export function WeatherApp() {
   }
 
   return (
-    <div className={cn("min-h-dvh bg-linear-to-b text-white", gradient)}>
-      <div className="mx-auto flex min-h-dvh w-full max-w-5xl flex-col px-4 pb-8 pt-5 sm:px-6">
+    <div className={cn("relative min-h-dvh overflow-x-clip bg-linear-to-b text-white", gradient)}>
+      <WeatherBackdrop scene={skyScene} />
+      <div className="relative z-10 mx-auto flex min-h-dvh w-full max-w-5xl flex-col px-4 pb-8 pt-5 sm:px-6">
         <header className="flex items-center justify-between gap-3">
           <div>
             <p className="text-sm font-medium tracking-[0.18em] text-white/70">LANGIT</p>
@@ -371,6 +393,7 @@ export function WeatherApp() {
                       code={active.weather}
                       localDatetime={active.localDatetime}
                       className="mt-3 size-14 text-white"
+                      animate
                     />
                     <p className="text-[7.5rem] leading-none font-extralight tracking-tight sm:text-[9rem]">
                       {Math.round(active.temperature)}°
@@ -560,7 +583,7 @@ export function WeatherApp() {
               {locating ? "Mencari lokasi..." : "Gunakan lokasi saya"}
             </Button>
             <div className="flex flex-wrap gap-2">
-              {featured.map((village) => (
+              {FEATURED_VILLAGES.map((village) => (
                 <Button key={village.adm4} variant="secondary" size="sm" onClick={() => chooseVillage(village)}>
                   {village.kotkab.replace("Kota Administrasi ", "").replace("Kota ", "")}
                 </Button>

@@ -1,4 +1,3 @@
-import { cacheLife } from "next/cache";
 import { buildSummary } from "@/lib/summary";
 import type {
   Earthquake,
@@ -9,12 +8,47 @@ import type {
   WeatherWarning,
 } from "@/lib/types";
 
-const BMKG_FORECAST = "https://api.bmkg.go.id/publik/prakiraan-cuaca";
+const BMKG_FORECAST = "https://www.bmkg.go.id/publik/cuaca";
 const BMKG_QUAKE = "https://www.bmkg.go.id/publik/gempa";
 const BMKG_QUAKE_FELT = "https://www.bmkg.go.id/publik/gempa/dirasakan";
 const BMKG_NOWCAST = "https://www.bmkg.go.id/alerts/nowcast/id/rss.xml";
 
 const ADM4_PATTERN = /^\d{2}\.\d{2}\.\d{2}\.\d{4}$/;
+
+const FORECAST_TTL_MS = 5 * 60_000;
+const EARTHQUAKE_TTL_MS = 2 * 60_000;
+const WARNING_TTL_MS = 2 * 60_000;
+
+type CacheEntry<T> = {
+  expiresAt: number;
+  promise: Promise<T>;
+};
+
+const responseCache = new Map<string, CacheEntry<unknown>>();
+
+function cached<T>(
+  key: string,
+  ttlMs: number,
+  loader: () => Promise<T>,
+  forceRefresh = false,
+): Promise<T> {
+  const now = Date.now();
+  const existing = responseCache.get(key) as CacheEntry<T> | undefined;
+  if (!forceRefresh && existing && existing.expiresAt > now) {
+    return existing.promise;
+  }
+
+  const promise = loader().catch((error) => {
+    const current = responseCache.get(key);
+    if (current?.promise === promise) {
+      responseCache.delete(key);
+    }
+    throw error;
+  });
+
+  responseCache.set(key, { expiresAt: now + ttlMs, promise });
+  return promise;
+}
 
 type BmkgSlot = {
   datetime?: string;
@@ -67,13 +101,7 @@ export function isAdm4(value: string) {
 }
 
 async function fetchText(url: string) {
-  const response = await fetch(url, {
-    headers: {
-      Accept: "application/json, application/xml, text/xml, */*",
-      "User-Agent": "Langit/0.1 (prototype cuaca; sumber BMKG)",
-    },
-    cache: "no-store",
-  });
+  const response = await fetch(url);
   if (!response.ok) {
     throw new Error(`BMKG ${response.status}`);
   }
@@ -129,62 +157,78 @@ function nearestSlot(slots: ForecastSlot[], now = Date.now()) {
   });
 }
 
-export async function getForecast(adm4: string): Promise<ForecastResponse> {
-  "use cache";
-  cacheLife({ stale: 300, revalidate: 1800, expire: 21600 });
-
-  const payload = JSON.parse(await fetchText(`${BMKG_FORECAST}?adm4=${adm4}`)) as BmkgForecast;
-  const location = payload.lokasi;
-  const groups = payload.data?.[0]?.cuaca ?? [];
-  const slots = groups.flat().map(slotFromBmkg).filter((slot): slot is ForecastSlot => slot !== null);
-
-  if (!location?.adm4 || slots.length === 0) {
-    throw new Error("Prakiraan BMKG tidak tersedia");
+export async function getForecast(
+  adm4: string,
+  options?: { forceRefresh?: boolean },
+): Promise<ForecastResponse> {
+  if (!isAdm4(adm4)) {
+    throw new Error("Kode kelurahan tidak valid.");
   }
 
-  const timezone = location.timezone?.includes("/") ? location.timezone : "Asia/Jakarta";
-  const current = nearestSlot(slots);
-  const days: ForecastDay[] = groups
-    .map((group) => group.map(slotFromBmkg).filter((slot): slot is ForecastSlot => slot !== null))
-    .filter((group) => group.length > 0)
-    .map((group) => {
-      const temps = group.map((slot) => slot.temperature);
-      const dominant = dominantWeather(group);
-      const date = group[0].localDatetime.slice(0, 10);
-      return {
-        date,
-        label: dayLabel(group[0].localDatetime, timezone),
-        minTemp: Math.min(...temps),
-        maxTemp: Math.max(...temps),
-        weather: dominant?.[0] ?? group[0].weather,
-        weatherDesc: dominant?.[1].desc ?? group[0].weatherDesc,
-        slots: group,
+  return cached(
+    `forecast:${adm4}`,
+    FORECAST_TTL_MS,
+    async () => {
+      const payload = JSON.parse(
+        await fetchText(`${BMKG_FORECAST}/${encodeURIComponent(adm4)}`),
+      ) as BmkgForecast;
+      const location = payload.lokasi;
+      const groups = payload.data?.[0]?.cuaca ?? [];
+      const slots = groups
+        .flat()
+        .map(slotFromBmkg)
+        .filter((slot): slot is ForecastSlot => slot !== null);
+
+      if (!location?.adm4 || slots.length === 0) {
+        throw new Error("Prakiraan BMKG tidak tersedia");
+      }
+
+      const timezone = location.timezone?.includes("/") ? location.timezone : "Asia/Jakarta";
+      const current = nearestSlot(slots);
+      const days: ForecastDay[] = groups
+        .map((group) => group.map(slotFromBmkg).filter((slot): slot is ForecastSlot => slot !== null))
+        .filter((group) => group.length > 0)
+        .map((group) => {
+          const temps = group.map((slot) => slot.temperature);
+          const dominant = dominantWeather(group);
+          const date = group[0].localDatetime.slice(0, 10);
+          return {
+            date,
+            label: dayLabel(group[0].localDatetime, timezone),
+            minTemp: Math.min(...temps),
+            maxTemp: Math.max(...temps),
+            weather: dominant?.[0] ?? group[0].weather,
+            weatherDesc: dominant?.[1].desc ?? group[0].weatherDesc,
+            slots: group,
+          };
+        });
+
+      const village: Village & { timezone: string } = {
+        adm4: location.adm4,
+        desa: location.desa ?? "",
+        kecamatan: location.kecamatan ?? "",
+        kotkab: location.kotkab ?? "",
+        provinsi: location.provinsi ?? "",
+        lat: location.lat ?? 0,
+        lon: location.lon ?? 0,
+        timezone,
       };
-    });
 
-  const village: Village & { timezone: string } = {
-    adm4: location.adm4,
-    desa: location.desa ?? "",
-    kecamatan: location.kecamatan ?? "",
-    kotkab: location.kotkab ?? "",
-    provinsi: location.provinsi ?? "",
-    lat: location.lat ?? 0,
-    lon: location.lon ?? 0,
-    timezone,
-  };
-
-  return {
-    location: village,
-    analysisDate: groups[0]?.[0]?.analysis_date ?? null,
-    current,
-    slots,
-    days,
-    summary: buildSummary(slots, current),
-    source: {
-      name: "BMKG",
-      url: "https://www.bmkg.go.id/cuaca/prakiraan-cuaca",
+      return {
+        location: village,
+        analysisDate: groups[0]?.[0]?.analysis_date ?? null,
+        current,
+        slots,
+        days,
+        summary: buildSummary(slots, current),
+        source: {
+          name: "BMKG",
+          url: "https://www.bmkg.go.id/cuaca/prakiraan-cuaca",
+        },
+      };
     },
-  };
+    options?.forceRefresh,
+  );
 }
 
 function parseCoordinates(value?: string) {
@@ -214,24 +258,23 @@ function mapQuake(item: BmkgQuake): Earthquake {
 }
 
 export async function getEarthquakes() {
-  "use cache";
-  cacheLife({ stale: 60, revalidate: 120, expire: 900 });
+  return cached("earthquakes", EARTHQUAKE_TTL_MS, async () => {
+    const [latestText, feltText] = await Promise.all([
+      fetchText(BMKG_QUAKE),
+      fetchText(BMKG_QUAKE_FELT),
+    ]);
+    const latest = JSON.parse(latestText) as { Infogempa?: { gempa?: BmkgQuake } };
+    const felt = JSON.parse(feltText) as { Infogempa?: { gempa?: BmkgQuake[] } };
 
-  const [latestText, feltText] = await Promise.all([
-    fetchText(BMKG_QUAKE),
-    fetchText(BMKG_QUAKE_FELT),
-  ]);
-  const latest = JSON.parse(latestText) as { Infogempa?: { gempa?: BmkgQuake } };
-  const felt = JSON.parse(feltText) as { Infogempa?: { gempa?: BmkgQuake[] } };
-
-  return {
-    latest: latest.Infogempa?.gempa ? mapQuake(latest.Infogempa.gempa) : null,
-    felt: (felt.Infogempa?.gempa ?? []).slice(0, 5).map(mapQuake),
-    source: {
-      name: "BMKG",
-      url: "https://www.bmkg.go.id/gempabumi/gempabumi-terkini",
-    },
-  };
+    return {
+      latest: latest.Infogempa?.gempa ? mapQuake(latest.Infogempa.gempa) : null,
+      felt: (felt.Infogempa?.gempa ?? []).slice(0, 5).map(mapQuake),
+      source: {
+        name: "BMKG",
+        url: "https://www.bmkg.go.id/gempabumi/gempabumi-terkini",
+      },
+    };
+  });
 }
 
 function decodeXml(value: string) {
@@ -284,7 +327,9 @@ function normalizeName(value: string) {
   return value
     .toUpperCase()
     .replace(/DAERAH KHUSUS IBUKOTA|DAERAH ISTIMEWA/g, " ")
+    .replace(/\bKEP\.?(?=\s|$)/g, "KEPULAUAN")
     .replace(/KABUPATEN|KOTA ADMINISTRASI|KOTA|ADMINISTRASI/g, " ")
+    .replace(/\b(DKI|DI)\b/g, " ")
     .replace(/[^A-Z0-9]+/g, " ")
     .trim();
 }
@@ -296,10 +341,7 @@ export async function getWarningsForLocation(location: {
   lat: number;
   lon: number;
 }): Promise<WeatherWarning[]> {
-  "use cache";
-  cacheLife({ stale: 60, revalidate: 120, expire: 600 });
-
-  const rss = await fetchText(BMKG_NOWCAST);
+  const rss = await cached("nowcast-rss", WARNING_TTL_MS, () => fetchText(BMKG_NOWCAST));
   const items = rssItems(rss);
   const provinceNeedle = normalizeName(location.provinsi);
   const candidates = items.filter((item) => {
@@ -312,7 +354,7 @@ export async function getWarningsForLocation(location: {
     const link = tagValue(item, "link");
     if (!link.startsWith("https://www.bmkg.go.id/alerts/nowcast/")) continue;
     try {
-      const cap = await fetchText(link);
+      const cap = await cached(`cap:${link}`, WARNING_TTL_MS, () => fetchText(link));
       const description = tagValue(cap, "description") || tagValue(item, "description");
       const names = normalizeName(description);
       const kecamatan = normalizeName(location.kecamatan);
