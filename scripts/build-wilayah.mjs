@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const BASE = "https://www.emsifa.com/api-wilayah-indonesia/v2";
-const OUT = path.join(process.cwd(), "data", "wilayah.json");
+const OUT = path.join(process.cwd(), "public", "data", "wilayah.json");
 
 async function getJson(url, attempt = 1) {
   const response = await fetch(url, {

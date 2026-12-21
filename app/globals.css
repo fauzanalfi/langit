@@ -128,3 +128,103 @@
     @apply font-sans;
   }
 }
+
+@property --sky-from {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: #1d6fb8;
+}
+
+@property --sky-via {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: #4aa3dc;
+}
+
+@property --sky-to {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: #f6d48a;
+}
+
+.sky-gradient {
+  background-image: linear-gradient(to bottom, var(--sky-from), var(--sky-via), var(--sky-to));
+  transition:
+    --sky-from 900ms cubic-bezier(0.22, 1, 0.36, 1),
+    --sky-via 900ms cubic-bezier(0.22, 1, 0.36, 1),
+    --sky-to 900ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes sky-glow-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes sky-rays-sway {
+  0%,
+  100% {
+    transform: rotate(-2deg);
+    opacity: 0.75;
+  }
+  50% {
+    transform: rotate(2deg);
+    opacity: 1;
+  }
+}
+
+@keyframes weather-icon-float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes weather-icon-glow {
+  0%,
+  100% {
+    transform: scale(1);
+    filter: drop-shadow(0 0 6px rgb(255 255 255 / 0.18));
+  }
+  50% {
+    transform: scale(1.04);
+    filter: drop-shadow(0 0 12px rgb(255 255 255 / 0.34));
+  }
+}
+
+.sky-glow-breathe {
+  animation: sky-glow-breathe 14s ease-in-out infinite;
+}
+
+.sky-rays-sway {
+  animation: sky-rays-sway 22s ease-in-out infinite;
+}
+
+.weather-icon-float {
+  animation: weather-icon-float 6.5s ease-in-out infinite;
+}
+
+.weather-icon-glow {
+  animation: weather-icon-glow 7s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sky-gradient {
+    transition-duration: 0ms;
+  }
+  .sky-glow-breathe,
+  .sky-rays-sway,
+  .weather-icon-float,
+  .weather-icon-glow {
+    animation: none !important;
+  }
+}

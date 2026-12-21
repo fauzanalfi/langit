@@ -15,14 +15,21 @@ export function WeatherIcon({
   code,
   localDatetime,
   className,
+  animate = false,
 }: {
   code: number;
   localDatetime: string;
   className?: string;
+  animate?: boolean;
 }) {
   const mood = weatherMood(code);
   const night = isNightHour(localDatetime);
-  const iconClass = cn("shrink-0", className);
+  const motionClass = animate
+    ? mood === "clear"
+      ? "weather-icon-glow"
+      : "weather-icon-float"
+    : undefined;
+  const iconClass = cn("shrink-0", motionClass, className);
 
   if (mood === "storm") return <CloudLightning className={iconClass} aria-hidden />;
   if (mood === "rain") return <CloudRain className={iconClass} aria-hidden />;
