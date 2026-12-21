@@ -21,6 +21,8 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { LangitLogo } from "@/components/langit-logo";
+import { PwaInstallButton, useIsOffline } from "@/components/pwa-controls";
 import { RecommendationPanel } from "@/components/recommendation-panel";
 import { WeatherBackdrop } from "@/components/weather-backdrop";
 import { WeatherIcon } from "@/components/weather-icon";
@@ -117,6 +119,7 @@ function getServerAdm4() {
 
 export function WeatherApp() {
   const storedAdm4 = useSyncExternalStore(subscribeLocation, getStoredAdm4, getServerAdm4);
+  const isOffline = useIsOffline();
   const [pickedAdm4, setPickedAdm4] = useState<string | null>(null);
   const adm4 = pickedAdm4 ?? storedAdm4;
   const [forecast, setForecast] = useState<ForecastResponse | null>(null);
@@ -251,6 +254,17 @@ export function WeatherApp() {
     : "from-[#1d6fb8] via-[#4aa3dc] to-[#f6d48a]";
   const skyScene = useMemo(() => getSkyScene(active), [active]);
 
+  useEffect(() => {
+    const color = skyScene.colors.from;
+    let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (!meta) {
+      meta = document.createElement("meta");
+      meta.name = "theme-color";
+      document.head.appendChild(meta);
+    }
+    meta.content = color;
+  }, [skyScene.colors.from]);
+
   const daySlots = selectedDay?.slots ?? forecast?.slots ?? [];
   const summary = forecast && active ? buildSummary(forecast.slots, active) : "";
   const recommendations = forecast && active ? buildRecommendations(active, forecast.slots) : [];
@@ -310,10 +324,13 @@ export function WeatherApp() {
   return (
     <div className={cn("relative min-h-dvh overflow-x-clip bg-linear-to-b text-white", gradient)}>
       <WeatherBackdrop scene={skyScene} />
-      <div className="relative z-10 mx-auto flex min-h-dvh w-full max-w-5xl flex-col px-4 pb-8 pt-5 sm:px-6">
+      <div className="relative z-10 mx-auto flex min-h-dvh w-full max-w-5xl flex-col px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6">
         <header className="flex items-center justify-between gap-3">
           <div>
-            <p className="text-sm font-medium tracking-[0.18em] text-white/70">LANGIT</p>
+            <div className="flex items-center gap-2">
+              <LangitLogo className="size-5 shrink-0" />
+              <p className="text-sm font-medium tracking-[0.18em] text-white/70">LANGIT</p>
+            </div>
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
@@ -329,6 +346,7 @@ export function WeatherApp() {
             ) : null}
           </div>
           <div className="flex gap-2">
+            <PwaInstallButton />
             <Button
               variant="secondary"
               size="icon-lg"
@@ -350,6 +368,11 @@ export function WeatherApp() {
           </div>
         </header>
 
+        {isOffline ? (
+          <p role="status" className="mt-3 text-sm text-white/80">
+            Mode luring — menampilkan data terakhir yang tersimpan jika tersedia.
+          </p>
+        ) : null}
         {locationNote ? <p className="mt-3 text-sm text-white/80">{locationNote}</p> : null}
 
         {warnings.length > 0 ? (

@@ -1,3 +1,4 @@
+import { withBasePath } from "@/lib/base-path";
 import type { Village } from "@/lib/types";
 
 type WilayahFile = {
@@ -13,9 +14,7 @@ type IndexedVillage = {
   haystack: string;
 };
 
-const rawBasePath = process.env.NEXT_PUBLIC_BASE_PATH?.trim() ?? "";
-const BASE_PATH = rawBasePath && rawBasePath !== "/" ? rawBasePath.replace(/\/+$/, "") : "";
-const WILAYAH_URL = `${BASE_PATH}/data/wilayah.json`;
+const WILAYAH_URL = withBasePath("/data/wilayah.json");
 
 export const FEATURED_VILLAGES: readonly Village[] = [
   {

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#165FA8"/>
+      <stop offset="52%" stop-color="#2F8CD6"/>
+      <stop offset="100%" stop-color="#68BCEB"/>
+    </linearGradient>
+    <radialGradient id="aura" cx="327" cy="209" r="196" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF1B8" stop-opacity="0.42"/>
+      <stop offset="55%" stop-color="#F6D48A" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#F6D48A" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sun" x1="274" y1="156" x2="380" y2="262" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF3BD"/>
+      <stop offset="52%" stop-color="#F8CB5C"/>
+      <stop offset="100%" stop-color="#EE9F36"/>
+    </linearGradient>
+    <linearGradient id="cloud" x1="256" y1="191" x2="256" y2="379" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#EDF5FC"/>
+    </linearGradient>
+    <filter id="cloud-shadow" x="70" y="160" width="372" height="260" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#0D3E6E" flood-opacity="0.22"/>
+    </filter>
+    <clipPath id="tile">
+      <rect width="512" height="512" rx="116"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="512" height="512" fill="url(#sky)"/>
+    <g transform="translate(256 256) scale(1.15) translate(-256 -256)">
+      <circle cx="327" cy="209" r="196" fill="url(#aura)"/>
+      <circle cx="327" cy="209" r="76" fill="url(#sun)"/>
+      <path d="M 171 379 A 62 62 0 0 1 165.35 255.26 A 84 84 0 0 1 330.97 272.85 A 54 54 0 1 1 345 379 Z" fill="url(#cloud)" filter="url(#cloud-shadow)"/>
+    </g>
+  </g>
+  <rect x="1.5" y="1.5" width="509" height="509" rx="114.5" fill="none" stroke="#ffffff" stroke-opacity="0.16" stroke-width="3"/>
+</svg>
