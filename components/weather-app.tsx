@@ -22,7 +22,12 @@ import {
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LangitLogo } from "@/components/langit-logo";
-import { PwaInstallButton, useIsOffline } from "@/components/pwa-controls";
+import {
+  PwaInstallButton,
+  PwaInstallCard,
+  PwaInstallSheet,
+  useIsOffline,
+} from "@/components/pwa-controls";
 import { RecommendationPanel } from "@/components/recommendation-panel";
 import { WeatherBackdrop } from "@/components/weather-backdrop";
 import { WeatherIcon } from "@/components/weather-icon";
@@ -563,6 +568,7 @@ export function WeatherApp() {
               ) : null}
             </section>
           ) : null}
+          <PwaInstallCard />
         </main>
 
         <footer className="mt-8 text-sm text-white/70">
@@ -580,8 +586,21 @@ export function WeatherApp() {
               {zoneLabel(forecast.location.timezone)}.
             </p>
           ) : null}
+          <p className="mt-3 border-t border-white/15 pt-3 text-white/75">
+            Dibuat oleh <span className="font-medium text-white">Fauzan Alfi</span> ·{" "}
+            <a
+              className="underline underline-offset-4 transition hover:text-white"
+              href="https://www.threads.com/@fauzanalfi"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Threads (@fauzanalfi)
+            </a>
+          </p>
         </footer>
       </div>
+
+      <PwaInstallSheet />
 
       <Sheet open={searchOpen} onOpenChange={setSearchOpen}>
         <SheetContent
