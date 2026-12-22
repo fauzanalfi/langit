@@ -192,6 +192,24 @@ function usePwaInstallState() {
   };
 }
 
+export function openPwaInstallGuide() {
+  setInstallGuideOpen(true);
+}
+
+export function useIsIosBrowser() {
+  const isStandalone = useSyncExternalStore(
+    subscribeStandalone,
+    getIsStandaloneSnapshot,
+    getFalseSnapshot,
+  );
+  const platform = useSyncExternalStore(
+    noopSubscribe,
+    getPlatformSnapshot,
+    getOtherPlatformSnapshot,
+  );
+  return platform === "ios" && !isStandalone;
+}
+
 export function useIsOffline() {
   return useSyncExternalStore(subscribeOnline, getIsOfflineSnapshot, getFalseSnapshot);
 }

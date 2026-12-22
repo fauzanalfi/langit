@@ -1,6 +1,10 @@
 import { buildSummary } from "@/lib/summary";
 import type {
+  CapCertainty,
+  CapSeverity,
+  CapUrgency,
   Earthquake,
+  EarthquakesResponse,
   ForecastDay,
   ForecastResponse,
   ForecastSlot,
@@ -11,6 +15,7 @@ import type {
 
 const BMKG_FORECAST = "https://www.bmkg.go.id/publik/cuaca";
 const BMKG_QUAKE = "https://www.bmkg.go.id/publik/gempa";
+const BMKG_QUAKE_M5 = "https://www.bmkg.go.id/publik/gempa/m5";
 const BMKG_QUAKE_FELT = "https://www.bmkg.go.id/publik/gempa/dirasakan";
 const BMKG_NOWCAST = "https://www.bmkg.go.id/alerts/nowcast/id/rss.xml";
 
@@ -242,38 +247,79 @@ function parseCoordinates(value?: string) {
   };
 }
 
+function hasTsunamiPotential(potential?: string | null): boolean {
+  if (!potential) return false;
+  const normalized = potential.toLowerCase();
+  if (!normalized.includes("tsunami")) return false;
+  return !/tidak\s+berpotensi\s+tsunami|tanpa\s+potensi\s+tsunami|bukan\s+tsunami|tsunami\s+telah\s+berakhir/.test(
+    normalized,
+  );
+}
+
 function mapQuake(item: BmkgQuake): Earthquake {
   const coords = parseCoordinates(item.Coordinates);
+  const parsedMag = Number.parseFloat(item.Magnitude ?? "");
+  const magnitudeValue = Number.isFinite(parsedMag) ? parsedMag : null;
+  const timestampKey = item.DateTime || `${item.Tanggal ?? ""}-${item.Jam ?? ""}`;
   return {
+    id: `${timestampKey}|${item.Coordinates ?? ""}|${item.Magnitude ?? ""}`,
     datetime: item.DateTime ?? "",
     dateLabel: item.Tanggal ?? "",
     timeLabel: item.Jam ?? "",
     magnitude: item.Magnitude ?? "-",
+    magnitudeValue,
     depth: item.Kedalaman ?? "-",
     region: item.Wilayah ?? "Wilayah tidak tersedia",
     felt: item.Dirasakan ?? null,
     potential: item.Potensi ?? null,
+    tsunamiPotential: hasTsunamiPotential(item.Potensi),
     lat: coords.lat,
     lon: coords.lon,
     shakemap: item.Shakemap ? `https://cdn.bmkg.go.id/${item.Shakemap}` : null,
   };
 }
 
-export async function getEarthquakes(options?: { forceRefresh?: boolean }) {
+export async function getEarthquakes(options?: {
+  forceRefresh?: boolean;
+}): Promise<EarthquakesResponse> {
   return cached(
     "earthquakes",
     EARTHQUAKE_TTL_MS,
     async () => {
-      const [latestText, feltText] = await Promise.all([
+      const [latestResult, feltResult, m5Result] = await Promise.allSettled([
         fetchText(BMKG_QUAKE, options?.forceRefresh),
         fetchText(BMKG_QUAKE_FELT, options?.forceRefresh),
+        fetchText(BMKG_QUAKE_M5, options?.forceRefresh),
       ]);
-      const latest = JSON.parse(latestText) as { Infogempa?: { gempa?: BmkgQuake } };
-      const felt = JSON.parse(feltText) as { Infogempa?: { gempa?: BmkgQuake[] } };
+
+      if (
+        latestResult.status === "rejected" &&
+        feltResult.status === "rejected" &&
+        m5Result.status === "rejected"
+      ) {
+        throw latestResult.reason instanceof Error
+          ? latestResult.reason
+          : new Error("Data gempa BMKG tidak tersedia.");
+      }
+
+      const latest =
+        latestResult.status === "fulfilled"
+          ? (JSON.parse(latestResult.value) as { Infogempa?: { gempa?: BmkgQuake } })
+          : null;
+      const felt =
+        feltResult.status === "fulfilled"
+          ? (JSON.parse(feltResult.value) as { Infogempa?: { gempa?: BmkgQuake[] } })
+          : null;
+      const m5 =
+        m5Result.status === "fulfilled"
+          ? (JSON.parse(m5Result.value) as { Infogempa?: { gempa?: BmkgQuake[] } })
+          : null;
 
       return {
-        latest: latest.Infogempa?.gempa ? mapQuake(latest.Infogempa.gempa) : null,
-        felt: (felt.Infogempa?.gempa ?? []).slice(0, 5).map(mapQuake),
+        latest: latest?.Infogempa?.gempa ? mapQuake(latest.Infogempa.gempa) : null,
+        m5: (m5?.Infogempa?.gempa ?? []).slice(0, 10).map(mapQuake),
+        felt: (felt?.Infogempa?.gempa ?? []).slice(0, 5).map(mapQuake),
+        fetchedAt: Date.now(),
         source: {
           name: "BMKG",
           url: "https://www.bmkg.go.id/gempabumi/gempabumi-terkini",
@@ -341,6 +387,37 @@ function normalizeName(value: string) {
     .trim();
 }
 
+function normalizeEnum<T extends string>(
+  raw: string,
+  allowed: readonly T[],
+  fallback: T,
+): T {
+  const cleaned = raw.trim().toLowerCase();
+  return allowed.find((item) => item.toLowerCase() === cleaned) ?? fallback;
+}
+
+const CAP_SEVERITIES: readonly CapSeverity[] = [
+  "Extreme",
+  "Severe",
+  "Moderate",
+  "Minor",
+  "Unknown",
+];
+const CAP_URGENCIES: readonly CapUrgency[] = [
+  "Immediate",
+  "Expected",
+  "Future",
+  "Past",
+  "Unknown",
+];
+const CAP_CERTAINTIES: readonly CapCertainty[] = [
+  "Observed",
+  "Likely",
+  "Possible",
+  "Unlikely",
+  "Unknown",
+];
+
 export async function getWarningsForLocation(
   location: {
     desa: string;
@@ -397,6 +474,10 @@ export async function getWarningsForLocation(
         expires: tagValue(cap, "expires") || null,
         infographic: tagValue(cap, "web") || null,
         url: link,
+        severity: normalizeEnum(tagValue(cap, "severity"), CAP_SEVERITIES, "Unknown"),
+        urgency: normalizeEnum(tagValue(cap, "urgency"), CAP_URGENCIES, "Unknown"),
+        certainty: normalizeEnum(tagValue(cap, "certainty"), CAP_CERTAINTIES, "Unknown"),
+        senderName: tagValue(cap, "senderName") || null,
       });
     } catch {
       // Skip a single unreadable CAP so other official warnings can still appear.

@@ -188,12 +188,12 @@ export function BmkgInfoDialog({
             <ScheduleItem
               title="Peringatan Dini Cuaca / Nowcast"
               frequency="Setiap saat"
-              description="Diperbarui event-driven segera saat BMKG menerbitkan atau mengubah peringatan cuaca ekstrem di tingkat kecamatan. Cache server BMKG 2 menit (max-age=120)."
+              description="Diperbarui event-driven segera saat BMKG menerbitkan atau mengubah peringatan cuaca ekstrem di tingkat kecamatan. Cache server BMKG 2 menit (max-age=120); Langit memeriksa ulang otomatis tiap 2 menit selama aplikasi terbuka."
             />
             <ScheduleItem
               title="Gempa Bumi"
               frequency="Setiap saat"
-              description="Diperbarui otomatis setiap ada kejadian gempa terbaru atau gempa dirasakan yang dirilis BMKG. Cache server BMKG 2 menit (max-age=120)."
+              description="Diperbarui otomatis setiap ada kejadian gempa terbaru, M 5,0+, atau gempa dirasakan yang dirilis BMKG. Cache server BMKG 2 menit (max-age=120); Langit memeriksa ulang otomatis tiap 2 menit selama aplikasi terbuka."
             />
           </div>
 

@@ -1,4 +1,4 @@
-const SHELL_CACHE = "langit-shell-v1";
+const SHELL_CACHE = "langit-shell-v2";
 const DATA_CACHE = "langit-data-v1";
 const KEEP_CACHES = new Set([SHELL_CACHE, DATA_CACHE]);
 
@@ -175,4 +175,34 @@ self.addEventListener("fetch", (event) => {
   if (isBmkgHost(url.hostname)) {
     event.respondWith(networkFirst(request, DATA_CACHE));
   }
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const scopeUrl = getScopeUrl();
+  const rawTarget = event.notification.data?.url;
+  let targetUrl = new URL("./", scopeUrl).href;
+  if (typeof rawTarget === "string" && rawTarget.length > 0) {
+    try {
+      const resolved = new URL(rawTarget, scopeUrl);
+      if (resolved.origin === scopeUrl.origin) {
+        targetUrl = resolved.href;
+      }
+    } catch {
+      // Keep default scope root URL if notification data is malformed.
+    }
+  }
+
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((windowClients) => {
+        for (const client of windowClients) {
+          if (client.url.startsWith(scopeUrl.href) && "focus" in client) {
+            return client.focus();
+          }
+        }
+        return self.clients.openWindow(targetUrl);
+      }),
+  );
 });

@@ -48,6 +48,10 @@ export type ForecastResponse = {
   };
 };
 
+export type CapSeverity = "Extreme" | "Severe" | "Moderate" | "Minor" | "Unknown";
+export type CapUrgency = "Immediate" | "Expected" | "Future" | "Past" | "Unknown";
+export type CapCertainty = "Observed" | "Likely" | "Possible" | "Unlikely" | "Unknown";
+
 export type WeatherWarning = {
   id: string;
   headline: string;
@@ -58,6 +62,10 @@ export type WeatherWarning = {
   expires: string | null;
   infographic: string | null;
   url: string;
+  severity: CapSeverity;
+  urgency: CapUrgency;
+  certainty: CapCertainty;
+  senderName: string | null;
 };
 
 export type WarningsResponse = {
@@ -66,15 +74,29 @@ export type WarningsResponse = {
 };
 
 export type Earthquake = {
+  id: string;
   datetime: string;
   dateLabel: string;
   timeLabel: string;
   magnitude: string;
+  magnitudeValue: number | null;
   depth: string;
   region: string;
   felt: string | null;
   potential: string | null;
+  tsunamiPotential: boolean;
   lat: number | null;
   lon: number | null;
   shakemap: string | null;
+};
+
+export type EarthquakesResponse = {
+  latest: Earthquake | null;
+  m5: Earthquake[];
+  felt: Earthquake[];
+  fetchedAt: number;
+  source: {
+    name: string;
+    url: string;
+  };
 };

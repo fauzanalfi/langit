@@ -1,7 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
+  Activity,
+  Bell,
+  BellRing,
+  ChevronRight,
   Clock3,
   Cloud,
   Droplets,
@@ -24,6 +28,9 @@ import {
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BmkgInfoDialog } from "@/components/bmkg-info-dialog";
+import { EmergencyAlertBanner } from "@/components/emergency-alert-banner";
+import { EmergencyAlertDialog } from "@/components/emergency-alert-dialog";
+import { EmergencyAlertSheet } from "@/components/emergency-alert-sheet";
 import { LangitLogo } from "@/components/langit-logo";
 import {
   PwaInstallButton,
@@ -36,6 +43,7 @@ import { WeatherBackdrop } from "@/components/weather-backdrop";
 import { WeatherIcon } from "@/components/weather-icon";
 import type {
   Earthquake,
+  EarthquakesResponse,
   ForecastDay,
   ForecastResponse,
   ForecastSlot,
@@ -45,6 +53,24 @@ import type {
 import { buildRecommendations } from "@/lib/recommendations";
 import { buildSummary } from "@/lib/summary";
 import { getEarthquakes, getForecast, getWarningsForLocation, isAdm4 } from "@/lib/bmkg";
+import {
+  createSimulatedAlert,
+  earthquakeToAlert,
+  evaluateEmergencyAlerts,
+  formatDistanceLabel,
+  quakeDistanceKm,
+  type EmergencyAlert,
+  type EmergencyAlertKind,
+} from "@/lib/emergency-alerts";
+import {
+  dispatchSystemNotification,
+  hasSeenAlert,
+  markAlertSeen,
+  playEmergencyTone,
+  triggerEmergencyVibration,
+  useAlertPreferences,
+  useNotificationStatus,
+} from "@/lib/emergency-notifications";
 import {
   formatBmkgDateTime,
   formatRelativeTime,
@@ -63,11 +89,8 @@ import {
 
 const STORAGE_KEY = "langit.location";
 const DEFAULT_ADM4 = "31.71.03.1001";
-
-type QuakePayload = {
-  latest: Earthquake | null;
-  felt: Earthquake[];
-};
+const ALERT_POLL_INTERVAL_MS = 120_000;
+const VISIBILITY_POLL_COOLDOWN_MS = 45_000;
 
 function formatHour(localDatetime: string) {
   return localDatetime.slice(11, 16);
@@ -120,12 +143,14 @@ export function WeatherApp() {
   const storedAdm4 = useSyncExternalStore(subscribeLocation, getStoredAdm4, getServerAdm4);
   const isOffline = useIsOffline();
   const nowMs = useMinuteClock();
+  const alertPrefs = useAlertPreferences();
+  const notificationStatus = useNotificationStatus();
   const [pickedAdm4, setPickedAdm4] = useState<string | null>(null);
   const adm4 = pickedAdm4 ?? storedAdm4;
   const [forecast, setForecast] = useState<ForecastResponse | null>(null);
   const [warnings, setWarnings] = useState<WeatherWarning[]>([]);
   const [warningsUpdatedAt, setWarningsUpdatedAt] = useState<string | null>(null);
-  const [quakes, setQuakes] = useState<QuakePayload | null>(null);
+  const [quakes, setQuakes] = useState<EarthquakesResponse | null>(null);
   const [selected, setSelected] = useState<ForecastSlot | null>(null);
   const [selectedDay, setSelectedDay] = useState<ForecastDay | null>(null);
   const [loading, setLoading] = useState(true);
@@ -133,6 +158,11 @@ export function WeatherApp() {
   const [locationNote, setLocationNote] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
+  const [alertSheetOpen, setAlertSheetOpen] = useState(false);
+  const [detailAlert, setDetailAlert] = useState<EmergencyAlert | null>(null);
+  const [simulatedAlert, setSimulatedAlert] = useState<EmergencyAlert | null>(null);
+  const [lastAlertCheckAt, setLastAlertCheckAt] = useState<number | null>(null);
+  const [checkingAlerts, setCheckingAlerts] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -141,6 +171,67 @@ export function WeatherApp() {
   const [locating, setLocating] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const timelineRef = useRef<HTMLDivElement>(null);
+  const latestContextRef = useRef({
+    location: null as (Village & { timezone: string }) | null,
+    prefs: alertPrefs,
+    notificationStatus,
+    lastCheckAt: null as number | null,
+    quakes: null as EarthquakesResponse | null,
+    warnings: [] as WeatherWarning[],
+  });
+
+  useEffect(() => {
+    latestContextRef.current = {
+      location: forecast?.location ?? null,
+      prefs: alertPrefs,
+      notificationStatus,
+      lastCheckAt: lastAlertCheckAt,
+      quakes,
+      warnings,
+    };
+  }, [forecast?.location, alertPrefs, notificationStatus, lastAlertCheckAt, quakes, warnings]);
+
+  const notifyIncomingAlerts = useCallback(
+    (incoming: EmergencyAlert[], source: "poll" | "initial" | "manual" | "simulation") => {
+      const { prefs, notificationStatus: permStatus } = latestContextRef.current;
+      const unseen = incoming.filter((alert) => alert.isSimulated || !hasSeenAlert(alert.id));
+      if (unseen.length === 0) return;
+
+      let firstCriticalOrSim: EmergencyAlert | null = null;
+      for (const alert of unseen) {
+        if (!alert.isSimulated) {
+          markAlertSeen(alert.id);
+        }
+
+        const shouldActivelyAlert =
+          source === "simulation" ||
+          source === "poll" ||
+          alert.kind === "tsunami" ||
+          alert.severity === "critical";
+
+        if (!shouldActivelyAlert) continue;
+
+        if (prefs.browserNotifications && permStatus === "granted") {
+          void dispatchSystemNotification(alert);
+        }
+        if (prefs.soundEnabled && (alert.severity === "critical" || alert.severity === "high")) {
+          playEmergencyTone(alert.severity);
+        }
+        if (prefs.vibrateEnabled) {
+          triggerEmergencyVibration(alert.severity);
+        }
+
+        if (!firstCriticalOrSim && (alert.severity === "critical" || source === "simulation")) {
+          firstCriticalOrSim = alert;
+        }
+      }
+
+      if (firstCriticalOrSim) {
+        setDetailAlert(firstCriticalOrSim);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -177,6 +268,15 @@ export function WeatherApp() {
         const data = await getEarthquakes();
         if (!cancelled) {
           setQuakes(data);
+          setLastAlertCheckAt(Date.now());
+          const evaluated = evaluateEmergencyAlerts({
+            quakes: data,
+            warnings: latestContextRef.current.warnings,
+            location: latestContextRef.current.location,
+            preferences: latestContextRef.current.prefs,
+            nowMs: Date.now(),
+          });
+          notifyIncomingAlerts(evaluated, "initial");
         }
       } catch {
         // Keep existing or empty earthquake state if BMKG feed is unavailable.
@@ -186,7 +286,7 @@ export function WeatherApp() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [notifyIncomingAlerts]);
 
   const locAdm4 = forecast?.location.adm4 ?? "";
   const locDesa = forecast?.location.desa ?? "";
@@ -212,6 +312,15 @@ export function WeatherApp() {
         if (!cancelled) {
           setWarnings(result.warnings);
           setWarningsUpdatedAt(result.updatedAt);
+          setLastAlertCheckAt(Date.now());
+          const evaluated = evaluateEmergencyAlerts({
+            quakes: latestContextRef.current.quakes,
+            warnings: result.warnings,
+            location: latestContextRef.current.location,
+            preferences: latestContextRef.current.prefs,
+            nowMs: Date.now(),
+          });
+          notifyIncomingAlerts(evaluated, "initial");
         }
       } catch {
         if (!cancelled) {
@@ -224,7 +333,77 @@ export function WeatherApp() {
     return () => {
       cancelled = true;
     };
-  }, [locAdm4, locDesa, locKecamatan, locProvinsi, locLat, locLon]);
+  }, [locAdm4, locDesa, locKecamatan, locProvinsi, locLat, locLon, notifyIncomingAlerts]);
+
+  const checkEmergencyUpdates = useCallback(
+    async (source: "poll" | "manual") => {
+      if (source === "manual") {
+        setCheckingAlerts(true);
+      }
+      try {
+        const { location, prefs } = latestContextRef.current;
+        const [nextQuakes, nextWarnings] = await Promise.all([
+          getEarthquakes({ forceRefresh: true }).catch(() => null),
+          location
+            ? getWarningsForLocation(location, { forceRefresh: true }).catch(() => null)
+            : Promise.resolve(null),
+        ]);
+
+        const effectiveQuakes = nextQuakes ?? latestContextRef.current.quakes;
+        const effectiveWarnings = nextWarnings?.warnings ?? latestContextRef.current.warnings;
+
+        if (nextQuakes) {
+          setQuakes(nextQuakes);
+        }
+        if (nextWarnings) {
+          setWarnings(nextWarnings.warnings);
+          setWarningsUpdatedAt(nextWarnings.updatedAt);
+        }
+
+        const checkedAt = Date.now();
+        setLastAlertCheckAt(checkedAt);
+        refreshMinuteClock();
+
+        if (nextQuakes || nextWarnings) {
+          const evaluated = evaluateEmergencyAlerts({
+            quakes: effectiveQuakes,
+            warnings: effectiveWarnings,
+            location,
+            preferences: prefs,
+            nowMs: checkedAt,
+          });
+          notifyIncomingAlerts(evaluated, source);
+        }
+      } finally {
+        if (source === "manual") {
+          setCheckingAlerts(false);
+        }
+      }
+    },
+    [notifyIncomingAlerts],
+  );
+
+  useEffect(() => {
+    if (isOffline) return;
+
+    const intervalId = window.setInterval(() => {
+      void checkEmergencyUpdates("poll");
+    }, ALERT_POLL_INTERVAL_MS);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== "visible") return;
+      const lastCheck = latestContextRef.current.lastCheckAt ?? 0;
+      if (Date.now() - lastCheck >= VISIBILITY_POLL_COOLDOWN_MS) {
+        void checkEmergencyUpdates("poll");
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [isOffline, checkEmergencyUpdates]);
 
   useEffect(() => {
     if (!searchOpen) return;
@@ -302,6 +481,56 @@ export function WeatherApp() {
     ? formatRelativeTime(forecast.analysisDate, nowMs)
     : null;
 
+  const activeAlerts = useMemo(() => {
+    const evaluated =
+      nowMs === null
+        ? []
+        : evaluateEmergencyAlerts({
+            quakes,
+            warnings,
+            location: forecast?.location ?? null,
+            preferences: alertPrefs,
+            nowMs,
+          });
+    return simulatedAlert ? [simulatedAlert, ...evaluated] : evaluated;
+  }, [quakes, warnings, forecast?.location, alertPrefs, nowMs, simulatedAlert]);
+
+  const hasCriticalAlert = activeAlerts.some((alert) => alert.severity === "critical");
+  const hasAnyAlert = activeAlerts.length > 0;
+  const browserAlertsActive =
+    notificationStatus === "granted" && alertPrefs.browserNotifications;
+
+  const recentQuakes = useMemo(() => {
+    if (!quakes) return [];
+    const latestId = quakes.latest?.id ?? null;
+    const seen = new Set<string>(latestId ? [latestId] : []);
+    const list: Earthquake[] = [];
+    for (const quake of [...quakes.m5, ...quakes.felt]) {
+      const dedupeKey = quake.datetime ? `${quake.datetime}|${quake.magnitude}` : quake.id;
+      if (seen.has(quake.id) || seen.has(dedupeKey)) continue;
+      if (
+        quakes.latest &&
+        quake.datetime &&
+        quake.datetime === quakes.latest.datetime &&
+        quake.magnitude === quakes.latest.magnitude
+      ) {
+        continue;
+      }
+      seen.add(quake.id);
+      seen.add(dedupeKey);
+      list.push(quake);
+    }
+    return list
+      .sort((a, b) => (Date.parse(b.datetime) || 0) - (Date.parse(a.datetime) || 0))
+      .slice(0, 3);
+  }, [quakes]);
+
+  function handleSimulateAlert(kind: EmergencyAlertKind) {
+    const simulated = createSimulatedAlert(kind, forecast?.location ?? null);
+    setSimulatedAlert(simulated);
+    notifyIncomingAlerts([simulated], "simulation");
+  }
+
   function openBmkgInfo() {
     refreshMinuteClock();
     setRefreshError(null);
@@ -337,7 +566,20 @@ export function WeatherApp() {
         setWarnings(nextWarnings.warnings);
         setWarningsUpdatedAt(nextWarnings.updatedAt);
       }
+      const checkedAt = Date.now();
+      setLastAlertCheckAt(checkedAt);
       refreshMinuteClock();
+
+      if (nextQuakes || nextWarnings) {
+        const evaluated = evaluateEmergencyAlerts({
+          quakes: nextQuakes ?? latestContextRef.current.quakes,
+          warnings: nextWarnings?.warnings ?? latestContextRef.current.warnings,
+          location: nextForecast.location,
+          preferences: latestContextRef.current.prefs,
+          nowMs: checkedAt,
+        });
+        notifyIncomingAlerts(evaluated, "manual");
+      }
     } catch {
       setRefreshError("Gagal memeriksa pembaruan dari BMKG. Coba lagi sesaat lagi.");
     } finally {
@@ -416,6 +658,32 @@ export function WeatherApp() {
             <Button
               variant="secondary"
               size="icon-lg"
+              className="relative rounded-full bg-white/15 text-white hover:bg-white/25"
+              onClick={() => setAlertSheetOpen(true)}
+              aria-label="Pengaturan dan peringatan darurat"
+              title="Pengaturan dan peringatan darurat"
+            >
+              {hasAnyAlert || browserAlertsActive ? <BellRing /> : <Bell />}
+              {hasCriticalAlert ? (
+                <span
+                  aria-hidden
+                  className="absolute top-1.5 right-1.5 size-2.5 rounded-full bg-red-500 ring-2 ring-white/80 motion-safe:animate-pulse"
+                />
+              ) : hasAnyAlert ? (
+                <span
+                  aria-hidden
+                  className="absolute top-1.5 right-1.5 size-2.5 rounded-full bg-amber-300 ring-2 ring-slate-900/30"
+                />
+              ) : browserAlertsActive ? (
+                <span
+                  aria-hidden
+                  className="absolute top-1.5 right-1.5 size-2 rounded-full bg-emerald-300 ring-2 ring-slate-900/30"
+                />
+              ) : null}
+            </Button>
+            <Button
+              variant="secondary"
+              size="icon-lg"
               className="rounded-full bg-white/15 text-white hover:bg-white/25"
               onClick={openBmkgInfo}
               aria-label="Info pembaruan data BMKG"
@@ -451,22 +719,15 @@ export function WeatherApp() {
         ) : null}
         {locationNote ? <p className="mt-3 text-sm text-white/80">{locationNote}</p> : null}
 
-        {warnings.length > 0 ? (
-          <section className="mt-4 space-y-2">
-            {warnings.map((warning) => (
-              <a
-                key={warning.id}
-                href={warning.url}
-                target="_blank"
-                rel="noreferrer"
-                className="block rounded-2xl border border-amber-200/30 bg-amber-300/15 px-4 py-3 backdrop-blur"
-              >
-                <p className="text-sm font-semibold">{warning.headline}</p>
-                <p className="mt-1 line-clamp-3 text-sm text-white/80">{warning.description}</p>
-              </a>
-            ))}
-          </section>
-        ) : null}
+        <EmergencyAlertBanner
+          alerts={activeAlerts}
+          nowMs={nowMs}
+          onSelectAlert={(alert) => setDetailAlert(alert)}
+          onDismissSimulated={() => {
+            setSimulatedAlert(null);
+            setDetailAlert((prev) => (prev?.isSimulated ? null : prev));
+          }}
+        />
 
         <main className="mt-8 flex flex-1 flex-col">
           {loading ? (
@@ -655,18 +916,104 @@ export function WeatherApp() {
 
           {quakes?.latest ? (
             <section className="mt-4 rounded-3xl bg-black/20 p-4 backdrop-blur">
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="text-sm font-medium tracking-wide text-white/75">GEMPA TERBARU BMKG</h2>
-                <Badge variant="secondary" className="bg-white/15 text-white">
-                  M {quakes.latest.magnitude}
-                </Badge>
-              </div>
-              <p className="mt-2 text-base">{quakes.latest.region}</p>
-              <p className="mt-1 text-sm text-white/70">
-                {quakes.latest.dateLabel}, {quakes.latest.timeLabel} · Kedalaman {quakes.latest.depth}
-              </p>
-              {quakes.latest.felt ? (
-                <p className="mt-1 text-sm text-white/70">Dirasakan: {quakes.latest.felt}</p>
+              <button
+                type="button"
+                onClick={() =>
+                  setDetailAlert(earthquakeToAlert(quakes.latest!, forecast?.location ?? null))
+                }
+                className="group w-full rounded-2xl text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Activity className="size-4 text-white/75" aria-hidden />
+                    <h2 className="text-sm font-medium tracking-wide text-white/75">
+                      GEMPA TERBARU BMKG
+                    </h2>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {quakes.latest.tsunamiPotential ? (
+                      <Badge className="bg-red-600 text-white">Berpotensi Tsunami</Badge>
+                    ) : null}
+                    <Badge variant="secondary" className="bg-white/15 text-white">
+                      M {quakes.latest.magnitude}
+                    </Badge>
+                  </div>
+                </div>
+                <p className="mt-2 text-base font-medium">{quakes.latest.region}</p>
+                <p className="mt-1 text-sm text-white/70">
+                  {quakes.latest.dateLabel}, {quakes.latest.timeLabel} · Kedalaman{" "}
+                  {quakes.latest.depth}
+                  {(() => {
+                    const dist = formatDistanceLabel(
+                      quakeDistanceKm(quakes.latest, forecast?.location ?? null),
+                    );
+                    return dist && forecast ? ` · ±${dist} dari ${forecast.location.desa}` : "";
+                  })()}
+                </p>
+                {quakes.latest.potential ? (
+                  <p
+                    className={cn(
+                      "mt-1 text-sm",
+                      quakes.latest.tsunamiPotential
+                        ? "font-medium text-red-200"
+                        : "text-white/75",
+                    )}
+                  >
+                    {quakes.latest.potential}
+                  </p>
+                ) : null}
+                {quakes.latest.felt ? (
+                  <p className="mt-1 text-sm text-white/70">Dirasakan: {quakes.latest.felt}</p>
+                ) : null}
+                <span className="mt-2.5 inline-flex items-center gap-1 text-xs font-medium text-white/85 underline-offset-4 group-hover:text-white group-hover:underline">
+                  Lihat detail &amp; peta guncangan
+                  <ChevronRight className="size-3.5" aria-hidden />
+                </span>
+              </button>
+
+              {recentQuakes.length > 0 ? (
+                <div className="mt-3 border-t border-white/10 pt-3">
+                  <p className="mb-2 text-[11px] font-medium tracking-wide text-white/60">
+                    GEMPA M 5,0+ &amp; DIRASAKAN LAINNYA
+                  </p>
+                  <div className="divide-y divide-white/10">
+                    {recentQuakes.map((quake) => {
+                      const dist = formatDistanceLabel(
+                        quakeDistanceKm(quake, forecast?.location ?? null),
+                      );
+                      return (
+                        <button
+                          key={quake.id}
+                          type="button"
+                          onClick={() =>
+                            setDetailAlert(earthquakeToAlert(quake, forecast?.location ?? null))
+                          }
+                          className="flex w-full items-center gap-3 rounded-xl px-2 py-2.5 text-left transition hover:bg-white/10"
+                        >
+                          <Badge
+                            variant="secondary"
+                            className={cn(
+                              "shrink-0 tabular-nums",
+                              quake.tsunamiPotential
+                                ? "bg-red-600 text-white"
+                                : "bg-white/15 text-white",
+                            )}
+                          >
+                            M {quake.magnitude}
+                          </Badge>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm text-white">{quake.region}</p>
+                            <p className="truncate text-xs text-white/65">
+                              {quake.dateLabel}, {quake.timeLabel}
+                              {dist ? ` · ±${dist}` : ""}
+                            </p>
+                          </div>
+                          <ChevronRight className="size-4 shrink-0 text-white/55" aria-hidden />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               ) : null}
             </section>
           ) : null}
@@ -720,6 +1067,31 @@ export function WeatherApp() {
       </div>
 
       <PwaInstallSheet />
+
+      <EmergencyAlertSheet
+        open={alertSheetOpen}
+        onOpenChange={setAlertSheetOpen}
+        alerts={activeAlerts}
+        locationLabel={locationLabel}
+        timeZone={forecast?.location.timezone ?? "Asia/Jakarta"}
+        nowMs={nowMs}
+        lastCheckedAt={lastAlertCheckAt}
+        checking={checkingAlerts}
+        isOffline={isOffline}
+        onCheckNow={() => void checkEmergencyUpdates("manual")}
+        onSelectAlert={(alert) => setDetailAlert(alert)}
+        onSimulateAlert={handleSimulateAlert}
+      />
+
+      <EmergencyAlertDialog
+        alert={detailAlert}
+        open={detailAlert !== null}
+        onOpenChange={(open) => {
+          if (!open) setDetailAlert(null);
+        }}
+        timeZone={forecast?.location.timezone ?? "Asia/Jakarta"}
+        nowMs={nowMs}
+      />
 
       <BmkgInfoDialog
         open={infoOpen}
