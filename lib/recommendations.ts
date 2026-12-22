@@ -699,18 +699,44 @@ function activityAdvice(
   };
 }
 
+function withAirQualityNote(
+  card: AdviceCard,
+  airQuality?: { effectivePm25: number | null } | null,
+): AdviceCard {
+  const pm25 = airQuality?.effectivePm25 ?? null;
+  if (pm25 === null || pm25 < 55.5) return card;
+  const note = ` Kualitas udara sedang tidak sehat (PM2.5 ${Math.round(pm25)} µg/m³); pertimbangkan masker atau kurangi olahraga berat di luar.`;
+  return {
+    ...card,
+    detail: `${card.detail}${note}`,
+    confidence:
+      card.confidence?.tone === "agree" || !card.confidence
+        ? { tone: "caution", label: "Waspada PM2.5" }
+        : card.confidence,
+  };
+}
+
 export function buildRecommendations(
   active: ForecastSlot,
   slots: ForecastSlot[],
   comparisons?: ReadonlyMap<string, SlotComparison>,
+  airQuality?: { effectivePm25: number | null } | null,
 ): AdviceCard[] {
   const upcoming = sameDaySlots(active, slots);
   const activeComparison = comparisons?.get(active.datetime);
+  const rawActivity = activityAdvice(active, upcoming, comparisons);
+  const rainOrStorm =
+    isRain(active.weather) ||
+    isStorm(active.weather) ||
+    Boolean(activeComparison?.externalPredictsRain) ||
+    activeComparison?.external.rainTier === "storm";
+  const activity = rainOrStorm ? rawActivity : withAirQualityNote(rawActivity, airQuality);
+
   return [
     clothingAdvice(active, activeComparison),
     rainAdvice(active, upcoming, comparisons),
     foodAdvice(active, activeComparison),
     laundryAdvice(active, upcoming, comparisons),
-    activityAdvice(active, upcoming, comparisons),
+    activity,
   ];
 }

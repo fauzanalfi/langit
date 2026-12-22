@@ -66,11 +66,54 @@ export type WeatherWarning = {
   urgency: CapUrgency;
   certainty: CapCertainty;
   senderName: string | null;
+  polygons?: Array<Array<[number, number]>>;
 };
 
 export type WarningsResponse = {
   warnings: WeatherWarning[];
   updatedAt: string | null;
+};
+
+export type BmkgPm25Station = {
+  location: string;
+  lat: number;
+  lon: number;
+  time: string;
+  pm25: number;
+  category: string;
+};
+
+export type MaritimeZone = {
+  code: string;
+  name: string;
+  province: string;
+};
+
+export type MaritimeSlot = {
+  utcDatetime: string;
+  localDatetime: string;
+  weather: string;
+  tempAvg: number | null;
+  rhAvg: number | null;
+  windFrom: string;
+  windSpeed: number | null;
+  windGust: number | null;
+  waveCat: string;
+  waveHeight: number | null;
+  currentTo: string;
+  currentSpeed: number | null;
+};
+
+export type MaritimeForecast = {
+  code: string;
+  name: string;
+  issued: string | null;
+  validFrom: string | null;
+  validTo: string | null;
+  timeZone: string;
+  slots: MaritimeSlot[];
+  current: MaritimeSlot | null;
+  fetchedAt: number;
 };
 
 export type Earthquake = {

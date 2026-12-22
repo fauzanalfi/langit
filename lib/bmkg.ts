@@ -1,6 +1,7 @@
 import { formatBmkgLocalDatetime } from "@/lib/local-datetime";
 import { buildSummary } from "@/lib/summary";
 import type {
+  BmkgPm25Station,
   CapCertainty,
   CapSeverity,
   CapUrgency,
@@ -9,6 +10,9 @@ import type {
   ForecastDay,
   ForecastResponse,
   ForecastSlot,
+  MaritimeForecast,
+  MaritimeSlot,
+  MaritimeZone,
   Village,
   WarningsResponse,
   WeatherWarning,
@@ -19,12 +23,17 @@ const BMKG_QUAKE = "https://www.bmkg.go.id/publik/gempa";
 const BMKG_QUAKE_M5 = "https://www.bmkg.go.id/publik/gempa/m5";
 const BMKG_QUAKE_FELT = "https://www.bmkg.go.id/publik/gempa/dirasakan";
 const BMKG_NOWCAST = "https://www.bmkg.go.id/alerts/nowcast/id/rss.xml";
+const BMKG_PM25 = "https://www.bmkg.go.id/publik/pm25";
+const BMKG_MARITIM = "https://www.bmkg.go.id/publik/maritim";
 
 const ADM4_PATTERN = /^\d{2}\.\d{2}\.\d{2}\.\d{4}$/;
 
 const FORECAST_TTL_MS = 5 * 60_000;
 const EARTHQUAKE_TTL_MS = 2 * 60_000;
 const WARNING_TTL_MS = 2 * 60_000;
+const PM25_TTL_MS = 15 * 60_000;
+const MARITIME_ZONES_TTL_MS = 6 * 3600_000;
+const MARITIME_FORECAST_TTL_MS = 30 * 60_000;
 
 type CacheEntry<T> = {
   expiresAt: number;
@@ -379,15 +388,20 @@ function parsePolygons(xml: string) {
   );
 }
 
-function normalizeName(value: string) {
+export function normalizeBmkgProvince(value: string) {
   return value
     .toUpperCase()
     .replace(/DAERAH KHUSUS IBUKOTA|DAERAH ISTIMEWA/g, " ")
+    .replace(/\bSUMATERA\b/g, "SUMATRA")
     .replace(/\bKEP\.?(?=\s|$)/g, "KEPULAUAN")
     .replace(/KABUPATEN|KOTA ADMINISTRASI|KOTA|ADMINISTRASI/g, " ")
     .replace(/\b(DKI|DI)\b/g, " ")
     .replace(/[^A-Z0-9]+/g, " ")
     .trim();
+}
+
+function normalizeName(value: string) {
+  return normalizeBmkgProvince(value);
 }
 
 function normalizeEnum<T extends string>(
@@ -420,6 +434,35 @@ const CAP_CERTAINTIES: readonly CapCertainty[] = [
   "Unlikely",
   "Unknown",
 ];
+
+function capXmlToWarning(
+  cap: string,
+  item: string,
+  link: string,
+  fallbackProvince: string,
+): { warning: WeatherWarning; polygons: Array<Array<[number, number]>> } {
+  const description = tagValue(cap, "description") || tagValue(item, "description");
+  const polygons = parsePolygons(cap).filter((ring) => ring.length >= 3);
+  return {
+    polygons,
+    warning: {
+      id: tagValue(cap, "identifier") || link,
+      headline: tagValue(cap, "headline") || tagValue(item, "title"),
+      event: tagValue(cap, "event") || "Peringatan dini cuaca",
+      description,
+      province: tagValue(cap, "areaDesc") || fallbackProvince,
+      effective: tagValue(cap, "effective") || null,
+      expires: tagValue(cap, "expires") || null,
+      infographic: tagValue(cap, "web") || null,
+      url: link,
+      severity: normalizeEnum(tagValue(cap, "severity"), CAP_SEVERITIES, "Unknown"),
+      urgency: normalizeEnum(tagValue(cap, "urgency"), CAP_URGENCIES, "Unknown"),
+      certainty: normalizeEnum(tagValue(cap, "certainty"), CAP_CERTAINTIES, "Unknown"),
+      senderName: tagValue(cap, "senderName") || null,
+      polygons: polygons.length > 0 ? polygons : undefined,
+    },
+  };
+}
 
 export async function getWarningsForLocation(
   location: {
@@ -456,36 +499,323 @@ export async function getWarningsForLocation(
         () => fetchText(link, options?.forceRefresh),
         options?.forceRefresh,
       );
-      const description = tagValue(cap, "description") || tagValue(item, "description");
-      const names = normalizeName(description);
+      const parsed = capXmlToWarning(cap, item, link, location.provinsi);
+      const names = normalizeName(parsed.warning.description);
       const kecamatan = normalizeName(location.kecamatan);
       const desa = normalizeName(location.desa);
       const named =
         (kecamatan.length > 2 && names.includes(kecamatan)) ||
         (desa.length > 2 && names.includes(desa));
-      const polygons = parsePolygons(cap);
-      const inside = polygons.some((polygon) => pointInPolygon(location.lat, location.lon, polygon));
+      const inside = parsed.polygons.some((polygon) =>
+        pointInPolygon(location.lat, location.lon, polygon),
+      );
       if (!named && !inside) continue;
 
-      warnings.push({
-        id: tagValue(cap, "identifier") || link,
-        headline: tagValue(cap, "headline") || tagValue(item, "title"),
-        event: tagValue(cap, "event") || "Peringatan dini cuaca",
-        description,
-        province: tagValue(cap, "areaDesc") || location.provinsi,
-        effective: tagValue(cap, "effective") || null,
-        expires: tagValue(cap, "expires") || null,
-        infographic: tagValue(cap, "web") || null,
-        url: link,
-        severity: normalizeEnum(tagValue(cap, "severity"), CAP_SEVERITIES, "Unknown"),
-        urgency: normalizeEnum(tagValue(cap, "urgency"), CAP_URGENCIES, "Unknown"),
-        certainty: normalizeEnum(tagValue(cap, "certainty"), CAP_CERTAINTIES, "Unknown"),
-        senderName: tagValue(cap, "senderName") || null,
-      });
+      warnings.push(parsed.warning);
     } catch {
       // Skip a single unreadable CAP so other official warnings can still appear.
     }
   }
 
   return { warnings, updatedAt };
+}
+
+export async function getActiveNationalWarnings(options?: {
+  forceRefresh?: boolean;
+  priorityProvince?: string;
+  maxItems?: number;
+}): Promise<WarningsResponse> {
+  const maxItems = options?.maxItems ?? 12;
+  const rss = await cached(
+    "nowcast-rss",
+    WARNING_TTL_MS,
+    () => fetchText(BMKG_NOWCAST, options?.forceRefresh),
+    options?.forceRefresh,
+  );
+  const updatedAt = tagValue(rss, "lastBuildDate") || null;
+  const items = rssItems(rss).filter((item) =>
+    tagValue(item, "link").startsWith("https://www.bmkg.go.id/alerts/nowcast/"),
+  );
+
+  const priorityNeedle = options?.priorityProvince
+    ? normalizeBmkgProvince(options.priorityProvince)
+    : "";
+
+  const prioritized = priorityNeedle
+    ? [...items].sort((a, b) => {
+        const aHay = normalizeBmkgProvince(`${tagValue(a, "title")} ${tagValue(a, "description")}`);
+        const bHay = normalizeBmkgProvince(`${tagValue(b, "title")} ${tagValue(b, "description")}`);
+        const aMatch = aHay.includes(priorityNeedle) ? 0 : 1;
+        const bMatch = bHay.includes(priorityNeedle) ? 0 : 1;
+        return aMatch - bMatch;
+      })
+    : items;
+
+  const selected = prioritized.slice(0, maxItems);
+  const warnings: WeatherWarning[] = [];
+  const batchSize = 4;
+
+  for (let i = 0; i < selected.length; i += batchSize) {
+    const batch = selected.slice(i, i + batchSize);
+    const results = await Promise.allSettled(
+      batch.map(async (item) => {
+        const link = tagValue(item, "link");
+        const cap = await cached(
+          `cap:${link}`,
+          WARNING_TTL_MS,
+          () => fetchText(link, options?.forceRefresh),
+          options?.forceRefresh,
+        );
+        return capXmlToWarning(cap, item, link, tagValue(item, "title")).warning;
+      }),
+    );
+    for (const res of results) {
+      if (res.status === "fulfilled") {
+        warnings.push(res.value);
+      }
+    }
+  }
+
+  return { warnings, updatedAt };
+}
+
+type RawBmkgPm25 = {
+  location?: string;
+  lat?: number;
+  lon?: number;
+  time?: string;
+  pm25?: number;
+  category?: string;
+};
+
+export async function getBmkgPm25Stations(options?: {
+  forceRefresh?: boolean;
+}): Promise<BmkgPm25Station[]> {
+  return cached(
+    "bmkg-pm25",
+    PM25_TTL_MS,
+    async () => {
+      const payload = JSON.parse(
+        await fetchText(BMKG_PM25, options?.forceRefresh),
+      ) as unknown;
+      if (!Array.isArray(payload)) {
+        return [];
+      }
+      return (payload as RawBmkgPm25[])
+        .filter(
+          (item) =>
+            typeof item?.location === "string" &&
+            typeof item?.lat === "number" &&
+            Number.isFinite(item.lat) &&
+            typeof item?.lon === "number" &&
+            Number.isFinite(item.lon) &&
+            typeof item?.pm25 === "number" &&
+            Number.isFinite(item.pm25),
+        )
+        .map((item) => ({
+          location: item.location!.trim(),
+          lat: item.lat!,
+          lon: item.lon!,
+          time: typeof item.time === "string" ? item.time : "",
+          pm25: item.pm25!,
+          category: typeof item.category === "string" ? item.category : "",
+        }));
+    },
+    options?.forceRefresh,
+  );
+}
+
+type RawMaritimeZone = {
+  code?: string;
+  name?: string;
+  province?: string;
+};
+
+type RawMaritimeSlot = {
+  utc_datetime?: string;
+  local_datetime?: string;
+  weather?: string;
+  temp_avg?: number | null;
+  rh_avg?: number | null;
+  wind_from?: string;
+  wind_speed?: number | null;
+  wind_gust?: number | null;
+  wave_cat?: string;
+  wave_height?: number | null;
+  current_to?: string;
+  current_speed?: number | null;
+};
+
+type RawMaritimeForecast = {
+  code?: string;
+  name?: string;
+  issued?: string;
+  valid_from?: string;
+  valid_to?: string;
+  time_zone?: string;
+  forecast?: RawMaritimeSlot[];
+};
+
+function finiteOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function parseUtcSlotMs(utcDatetime: string): number {
+  const trimmed = utcDatetime.trim();
+  if (!trimmed) return NaN;
+  const hasZone = /[Zz]|[+-]\d{2}:?\d{2}$/.test(trimmed);
+  const normalized = hasZone ? trimmed : `${trimmed.replace(" ", "T")}Z`;
+  return Date.parse(normalized);
+}
+
+export async function getMaritimeZones(options?: {
+  forceRefresh?: boolean;
+}): Promise<MaritimeZone[]> {
+  return cached(
+    "bmkg-maritime-zones",
+    MARITIME_ZONES_TTL_MS,
+    async () => {
+      const payload = JSON.parse(
+        await fetchText(BMKG_MARITIM, options?.forceRefresh),
+      ) as unknown;
+      if (!Array.isArray(payload)) return [];
+      return (payload as RawMaritimeZone[])
+        .filter(
+          (item) =>
+            typeof item?.code === "string" &&
+            typeof item?.name === "string" &&
+            typeof item?.province === "string",
+        )
+        .map((item) => ({
+          code: item.code!.trim(),
+          name: item.name!.trim(),
+          province: item.province!.trim(),
+        }));
+    },
+    options?.forceRefresh,
+  );
+}
+
+export async function getMaritimeForecast(
+  code: string,
+  options?: { forceRefresh?: boolean },
+): Promise<MaritimeForecast> {
+  const trimmedCode = code.trim();
+  if (!trimmedCode) {
+    throw new Error("Kode perairan tidak valid.");
+  }
+
+  return cached(
+    `bmkg-maritime:${trimmedCode}`,
+    MARITIME_FORECAST_TTL_MS,
+    async () => {
+      const payload = JSON.parse(
+        await fetchText(
+          `${BMKG_MARITIM}/${encodeURIComponent(trimmedCode)}`,
+          options?.forceRefresh,
+        ),
+      ) as RawMaritimeForecast;
+
+      const rawSlots = Array.isArray(payload.forecast) ? payload.forecast : [];
+      const slots: MaritimeSlot[] = rawSlots
+        .filter((slot) => typeof slot?.utc_datetime === "string" || typeof slot?.local_datetime === "string")
+        .map((slot) => ({
+          utcDatetime: slot.utc_datetime ?? "",
+          localDatetime: slot.local_datetime ?? slot.utc_datetime ?? "",
+          weather: slot.weather ?? "-",
+          tempAvg: finiteOrNull(slot.temp_avg),
+          rhAvg: finiteOrNull(slot.rh_avg),
+          windFrom: slot.wind_from ?? "-",
+          windSpeed: finiteOrNull(slot.wind_speed),
+          windGust: finiteOrNull(slot.wind_gust),
+          waveCat: slot.wave_cat ?? "-",
+          waveHeight: finiteOrNull(slot.wave_height),
+          currentTo: slot.current_to ?? "-",
+          currentSpeed: finiteOrNull(slot.current_speed),
+        }));
+
+      const nowMs = Date.now();
+      let current: MaritimeSlot | null = slots[0] ?? null;
+      let bestDelta = Number.POSITIVE_INFINITY;
+      for (const slot of slots) {
+        const ms = parseUtcSlotMs(slot.utcDatetime);
+        if (!Number.isFinite(ms)) continue;
+        const delta = Math.abs(ms - nowMs);
+        if (delta < bestDelta) {
+          bestDelta = delta;
+          current = slot;
+        }
+      }
+
+      return {
+        code: payload.code ?? trimmedCode,
+        name: payload.name ?? trimmedCode,
+        issued: payload.issued ?? null,
+        validFrom: payload.valid_from ?? null,
+        validTo: payload.valid_to ?? null,
+        timeZone: payload.time_zone ?? "WIB",
+        slots,
+        current,
+        fetchedAt: Date.now(),
+      };
+    },
+    options?.forceRefresh,
+  );
+}
+
+const STOP_PLACE_WORDS = new Set([
+  "KOTA",
+  "KAB",
+  "KABUPATEN",
+  "ADMINISTRASI",
+  "JAKARTA",
+  "UTARA",
+  "SELATAN",
+  "TIMUR",
+  "BARAT",
+  "PUSAT",
+  "TENGAH",
+  "KEPULAUAN",
+]);
+
+export function matchProvinceMaritimeZones(
+  zones: MaritimeZone[],
+  location: Pick<Village, "provinsi" | "kotkab" | "kecamatan">,
+): { provinceZones: MaritimeZone[]; recommended: MaritimeZone | null } {
+  const provinceNeedle = normalizeBmkgProvince(location.provinsi);
+  const provinceZones = provinceNeedle
+    ? zones.filter((zone) => normalizeBmkgProvince(zone.province) === provinceNeedle)
+    : [];
+
+  if (provinceZones.length === 0) {
+    return { provinceZones: [], recommended: null };
+  }
+
+  const rawTokens = `${normalizeBmkgProvince(location.kotkab)} ${normalizeBmkgProvince(location.kecamatan)}`
+    .split(" ")
+    .filter((token) => token.length >= 4);
+  const specificTokens = rawTokens.filter((token) => !STOP_PLACE_WORDS.has(token));
+  const tokensToScore = specificTokens.length > 0 ? specificTokens : rawTokens;
+
+  let best = provinceZones[0];
+  let bestScore = -1;
+
+  for (const zone of provinceZones) {
+    const zoneNorm = normalizeBmkgProvince(zone.name);
+    let score = 0;
+    for (const token of tokensToScore) {
+      if (zoneNorm.includes(token)) {
+        score += 10;
+      }
+    }
+    if (zoneNorm.includes("SELAT") || zoneNorm.includes("TELUK")) {
+      score += 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = zone;
+    }
+  }
+
+  return { provinceZones, recommended: best };
 }

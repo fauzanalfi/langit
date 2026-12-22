@@ -5,6 +5,7 @@ import {
   Activity,
   CloudLightning,
   ExternalLink,
+  Share2,
   ShieldAlert,
   Waves,
   X,
@@ -29,6 +30,7 @@ type EmergencyAlertDialogProps = {
   onOpenChange: (open: boolean) => void;
   timeZone: string;
   nowMs: number | null;
+  onShareAlert?: (alert: EmergencyAlert) => void;
 };
 
 function AlertVisualImage({
@@ -72,6 +74,7 @@ export function EmergencyAlertDialog({
   onOpenChange,
   timeZone,
   nowMs,
+  onShareAlert,
 }: EmergencyAlertDialogProps) {
   const zone = zoneLabel(timeZone);
   const isCritical = alert?.severity === "critical";
@@ -233,6 +236,21 @@ export function EmergencyAlertDialog({
                 >
                   Tutup
                 </Button>
+                {onShareAlert ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="rounded-full"
+                    onClick={() => {
+                      const currentAlert = alert;
+                      onOpenChange(false);
+                      onShareAlert(currentAlert);
+                    }}
+                  >
+                    <Share2 className="size-3.5" aria-hidden />
+                    Bagikan kartu
+                  </Button>
+                ) : null}
                 <a
                   href={alert.sourceUrl}
                   target="_blank"

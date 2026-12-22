@@ -1,4 +1,4 @@
-const SHELL_CACHE = "langit-shell-v3";
+const SHELL_CACHE = "langit-shell-v4";
 const DATA_CACHE = "langit-data-v1";
 const KEEP_CACHES = new Set([SHELL_CACHE, DATA_CACHE]);
 
@@ -20,7 +20,15 @@ function isBmkgHost(hostname) {
 }
 
 function isOpenMeteoHost(hostname) {
-  return hostname === "api.open-meteo.com";
+  return (
+    hostname === "api.open-meteo.com" ||
+    hostname === "air-quality-api.open-meteo.com" ||
+    hostname === "marine-api.open-meteo.com"
+  );
+}
+
+function isRadarMetaHost(hostname) {
+  return hostname === "api.rainviewer.com";
 }
 
 function isDevInternalPath(pathname) {
@@ -176,7 +184,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (isBmkgHost(url.hostname) || isOpenMeteoHost(url.hostname)) {
+  if (isBmkgHost(url.hostname) || isOpenMeteoHost(url.hostname) || isRadarMetaHost(url.hostname)) {
     event.respondWith(networkFirst(request, DATA_CACHE));
   }
 });

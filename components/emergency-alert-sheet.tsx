@@ -10,6 +10,7 @@ import {
   ChevronRight,
   CloudLightning,
   ExternalLink,
+  MapPin,
   RefreshCw,
   Volume2,
   Vibrate,
@@ -39,7 +40,15 @@ import {
   useAlertPreferences,
   useNotificationStatus,
 } from "@/lib/emergency-notifications";
+import type { SavedLocation } from "@/lib/saved-locations";
 import { cn } from "@/lib/utils";
+
+export type SavedLocationAlertSummary = {
+  location: SavedLocation;
+  count: number;
+  critical: boolean;
+  topTitle: string;
+};
 
 type EmergencyAlertSheetProps = {
   open: boolean;
@@ -54,6 +63,8 @@ type EmergencyAlertSheetProps = {
   onCheckNow: () => void;
   onSelectAlert: (alert: EmergencyAlert) => void;
   onSimulateAlert: (kind: EmergencyAlertKind) => void;
+  savedLocationAlerts?: SavedLocationAlertSummary[];
+  onSelectSavedLocation?: (location: SavedLocation) => void;
 };
 
 const MAGNITUDE_OPTIONS: Array<{ value: AlertPreferences["minMagnitude"]; label: string }> = [
@@ -86,6 +97,8 @@ export function EmergencyAlertSheet({
   onCheckNow,
   onSelectAlert,
   onSimulateAlert,
+  savedLocationAlerts = [],
+  onSelectSavedLocation,
 }: EmergencyAlertSheetProps) {
   const prefs = useAlertPreferences();
   const notificationStatus = useNotificationStatus();
@@ -406,6 +419,44 @@ export function EmergencyAlertSheet({
               </div>
             )}
           </section>
+
+          {savedLocationAlerts.length > 0 ? (
+            <section className="space-y-2.5">
+              <h3 className="text-xs font-medium tracking-wide text-muted-foreground">
+                LOKASI TERSIMPAN LAIN YANG TERDAMPAK
+              </h3>
+              <div className="space-y-2">
+                {savedLocationAlerts.map((item) => (
+                  <button
+                    key={item.location.adm4}
+                    type="button"
+                    onClick={() => {
+                      onOpenChange(false);
+                      onSelectSavedLocation?.(item.location);
+                    }}
+                    className={cn(
+                      "flex w-full items-center gap-3 rounded-2xl border px-3.5 py-2.5 text-left transition hover:bg-muted/50",
+                      item.critical
+                        ? "border-red-500/40 bg-red-500/10"
+                        : "border-amber-500/35 bg-amber-500/10",
+                    )}
+                  >
+                    <MapPin className="size-4 shrink-0 text-foreground" aria-hidden />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-foreground">
+                        {item.location.label ? `${item.location.label} · ` : ""}
+                        {item.location.desa}
+                      </p>
+                      <p className="truncate text-xs text-muted-foreground">
+                        {item.count} peringatan · {item.topTitle}
+                      </p>
+                    </div>
+                    <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                  </button>
+                ))}
+              </div>
+            </section>
+          ) : null}
 
           <section className="space-y-2.5 border-t pt-4">
             <h3 className="text-xs font-medium tracking-wide text-muted-foreground">

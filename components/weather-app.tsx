@@ -6,17 +6,26 @@ import {
   AlertTriangle,
   Bell,
   BellRing,
+  Bookmark,
+  BookmarkCheck,
   CheckCircle2,
   ChevronRight,
   Clock3,
   Cloud,
+  Code2,
+  Coffee,
   Droplets,
+  ExternalLink,
   Eye,
   Info,
   LocateFixed,
   MapPin,
+  Radar,
+  Route,
   Scale,
   Search,
+  Share2,
+  Trash2,
   Wind,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -31,11 +40,17 @@ import {
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BmkgInfoDialog } from "@/components/bmkg-info-dialog";
+import { CommuteSheet } from "@/components/commute-sheet";
 import { ComparisonCard } from "@/components/comparison-card";
 import { ComparisonSheet } from "@/components/comparison-sheet";
+import { EmbedBuilderDialog } from "@/components/embed-builder-dialog";
 import { EmergencyAlertBanner } from "@/components/emergency-alert-banner";
 import { EmergencyAlertDialog } from "@/components/emergency-alert-dialog";
-import { EmergencyAlertSheet } from "@/components/emergency-alert-sheet";
+import {
+  EmergencyAlertSheet,
+  type SavedLocationAlertSummary,
+} from "@/components/emergency-alert-sheet";
+import { EnvironmentPanel } from "@/components/environment-panel";
 import { LangitLogo } from "@/components/langit-logo";
 import {
   PwaInstallButton,
@@ -44,26 +59,50 @@ import {
   useIsOffline,
 } from "@/components/pwa-controls";
 import { RecommendationPanel } from "@/components/recommendation-panel";
+import { ShareCardDialog } from "@/components/share-card-dialog";
 import { WeatherBackdrop } from "@/components/weather-backdrop";
 import { WeatherIcon } from "@/components/weather-icon";
+import { WeatherMapSection } from "@/components/weather-map-section";
 import type {
   Earthquake,
   EarthquakesResponse,
   ForecastDay,
   ForecastResponse,
   ForecastSlot,
+  MaritimeForecast,
+  MaritimeZone,
   Village,
   WeatherWarning,
 } from "@/lib/types";
+import { getAirQualityForLocation, type AirQualityReport } from "@/lib/air-quality";
+import { withBasePath } from "@/lib/base-path";
 import {
   setComparisonDisplayMode,
   useComparisonDisplayMode,
 } from "@/lib/comparison-preferences";
+import { getOpenMeteoMarine, type OpenMeteoMarineCurrent } from "@/lib/maritime";
 import { getOpenMeteoForecast, type OpenMeteoForecast } from "@/lib/open-meteo";
+import {
+  MAX_SAVED_LOCATIONS,
+  removeSavedLocation,
+  SAVED_LABEL_PRESETS,
+  saveLocation,
+  updateSavedLocationLabel,
+  useSavedLocations,
+  type SavedLocation,
+} from "@/lib/saved-locations";
 import { buildComparisonMap } from "@/lib/weather-comparison";
 import { buildRecommendations } from "@/lib/recommendations";
 import { buildSummary } from "@/lib/summary";
-import { getEarthquakes, getForecast, getWarningsForLocation, isAdm4 } from "@/lib/bmkg";
+import {
+  getEarthquakes,
+  getForecast,
+  getMaritimeForecast,
+  getMaritimeZones,
+  getWarningsForLocation,
+  isAdm4,
+  matchProvinceMaritimeZones,
+} from "@/lib/bmkg";
 import {
   createSimulatedAlert,
   earthquakeToAlert,
@@ -154,20 +193,86 @@ function getServerAdm4() {
   return DEFAULT_ADM4;
 }
 
+function subscribeUrlAdm4(onStoreChange: () => void) {
+  window.addEventListener("popstate", onStoreChange);
+  window.addEventListener("langit-url", onStoreChange);
+  return () => {
+    window.removeEventListener("popstate", onStoreChange);
+    window.removeEventListener("langit-url", onStoreChange);
+  };
+}
+
+function getUrlAdm4Snapshot(): string | null {
+  try {
+    const param = new URLSearchParams(window.location.search).get("adm4")?.trim() ?? "";
+    return isAdm4(param) ? param : null;
+  } catch {
+    return null;
+  }
+}
+
+function getServerUrlAdm4Snapshot(): string | null {
+  return null;
+}
+
+function updateUrlAdm4(adm4: string) {
+  try {
+    const nextUrl = `${withBasePath("/")}?adm4=${encodeURIComponent(adm4)}`;
+    if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+      window.history.pushState(null, "", nextUrl);
+      window.dispatchEvent(new Event("langit-url"));
+    }
+  } catch {
+    // Ignore history API restrictions in sandboxed environments.
+  }
+}
+
+function buildLocationShareUrl(adm4: string): string {
+  const path = `${withBasePath("/")}?adm4=${encodeURIComponent(adm4)}`;
+  if (typeof window === "undefined") {
+    return `https://fauzan.ai.id${path}`;
+  }
+  return `${window.location.origin}${path}`;
+}
+
+type SavedSnapshot = {
+  temperature: number;
+  weather: number;
+  localDatetime: string;
+  warnings: WeatherWarning[];
+};
+
 export function WeatherApp() {
   const storedAdm4 = useSyncExternalStore(subscribeLocation, getStoredAdm4, getServerAdm4);
+  const urlAdm4 = useSyncExternalStore(
+    subscribeUrlAdm4,
+    getUrlAdm4Snapshot,
+    getServerUrlAdm4Snapshot,
+  );
+  const savedLocations = useSavedLocations();
   const isOffline = useIsOffline();
   const nowMs = useMinuteClock();
   const alertPrefs = useAlertPreferences();
   const notificationStatus = useNotificationStatus();
   const comparisonMode = useComparisonDisplayMode();
   const [pickedAdm4, setPickedAdm4] = useState<string | null>(null);
-  const adm4 = pickedAdm4 ?? storedAdm4;
+  const adm4 = urlAdm4 ?? pickedAdm4 ?? storedAdm4;
   const [forecast, setForecast] = useState<ForecastResponse | null>(null);
   const [externalForecast, setExternalForecast] = useState<OpenMeteoForecast | null>(null);
   const [externalLoading, setExternalLoading] = useState(false);
   const [externalError, setExternalError] = useState<string | null>(null);
   const [externalReloadKey, setExternalReloadKey] = useState(0);
+  const [airQuality, setAirQuality] = useState<AirQualityReport | null>(null);
+  const [airQualityLoading, setAirQualityLoading] = useState(false);
+  const [airQualityError, setAirQualityError] = useState<string | null>(null);
+  const [airQualityReloadKey, setAirQualityReloadKey] = useState(0);
+  const [allMaritimeZones, setAllMaritimeZones] = useState<MaritimeZone[]>([]);
+  const [selectedMaritimeZoneCode, setSelectedMaritimeZoneCode] = useState<string | null>(null);
+  const [maritimeForecast, setMaritimeForecast] = useState<MaritimeForecast | null>(null);
+  const [maritimeLoading, setMaritimeLoading] = useState(false);
+  const [maritimeError, setMaritimeError] = useState<string | null>(null);
+  const [maritimeReloadKey, setMaritimeReloadKey] = useState(0);
+  const [marineCurrent, setMarineCurrent] = useState<OpenMeteoMarineCurrent | null>(null);
   const [warnings, setWarnings] = useState<WeatherWarning[]>([]);
   const [warningsUpdatedAt, setWarningsUpdatedAt] = useState<string | null>(null);
   const [quakes, setQuakes] = useState<EarthquakesResponse | null>(null);
@@ -176,10 +281,18 @@ export function WeatherApp() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [locationNote, setLocationNote] = useState<string | null>(null);
+  const [savedSnapshots, setSavedSnapshots] = useState<Record<string, SavedSnapshot>>({});
+  const [labelEditorAdm4, setLabelEditorAdm4] = useState<string | null>(null);
+  const [savedFeedback, setSavedFeedback] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [comparisonSheetOpen, setComparisonSheetOpen] = useState(false);
   const [alertSheetOpen, setAlertSheetOpen] = useState(false);
+  const [commuteOpen, setCommuteOpen] = useState(false);
+  const [embedOpen, setEmbedOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareInitialTab, setShareInitialTab] = useState<"weather" | "alert">("weather");
+  const [shareAlertTarget, setShareAlertTarget] = useState<EmergencyAlert | null>(null);
   const [detailAlert, setDetailAlert] = useState<EmergencyAlert | null>(null);
   const [simulatedAlert, setSimulatedAlert] = useState<EmergencyAlert | null>(null);
   const [lastAlertCheckAt, setLastAlertCheckAt] = useState<number | null>(null);
@@ -312,6 +425,7 @@ export function WeatherApp() {
   const locAdm4 = forecast?.location.adm4 ?? "";
   const locDesa = forecast?.location.desa ?? "";
   const locKecamatan = forecast?.location.kecamatan ?? "";
+  const locKotkab = forecast?.location.kotkab ?? "";
   const locProvinsi = forecast?.location.provinsi ?? "";
   const locLat = forecast?.location.lat ?? 0;
   const locLon = forecast?.location.lon ?? 0;
@@ -347,6 +461,166 @@ export function WeatherApp() {
       cancelled = true;
     };
   }, [locAdm4, locLat, locLon, locTimezone, externalReloadKey]);
+
+  useEffect(() => {
+    if (!locAdm4 || (locLat === 0 && locLon === 0)) return;
+    let cancelled = false;
+    async function loadAirQuality() {
+      setAirQuality(null);
+      setAirQualityError(null);
+      setAirQualityLoading(true);
+      try {
+        const report = await getAirQualityForLocation(
+          { lat: locLat, lon: locLon, timezone: locTimezone },
+          { forceRefresh: airQualityReloadKey > 0 },
+        );
+        if (!cancelled) {
+          setAirQuality(report);
+        }
+      } catch {
+        if (!cancelled) {
+          setAirQuality(null);
+          setAirQualityError("Data kualitas udara belum tersedia.");
+        }
+      } finally {
+        if (!cancelled) {
+          setAirQualityLoading(false);
+        }
+      }
+    }
+    void loadAirQuality();
+    return () => {
+      cancelled = true;
+    };
+  }, [locAdm4, locLat, locLon, locTimezone, airQualityReloadKey]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadZones() {
+      try {
+        const zones = await getMaritimeZones();
+        if (!cancelled) setAllMaritimeZones(zones);
+      } catch {
+        // Optional maritime feature; keep UI clean if BMKG maritime index fails.
+      }
+    }
+    void loadZones();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const maritimeMatch = useMemo(() => {
+    if (allMaritimeZones.length === 0 || !locProvinsi) {
+      return { provinceZones: [] as MaritimeZone[], recommended: null as MaritimeZone | null };
+    }
+    return matchProvinceMaritimeZones(allMaritimeZones, {
+      provinsi: locProvinsi,
+      kotkab: locKotkab,
+      kecamatan: locKecamatan,
+    });
+  }, [allMaritimeZones, locProvinsi, locKotkab, locKecamatan]);
+
+  const effectiveMaritimeZoneCode =
+    selectedMaritimeZoneCode ??
+    maritimeMatch.recommended?.code ??
+    allMaritimeZones[0]?.code ??
+    null;
+
+  useEffect(() => {
+    if (!effectiveMaritimeZoneCode) return;
+    let cancelled = false;
+    const code = effectiveMaritimeZoneCode;
+    async function loadMaritime() {
+      setMaritimeForecast(null);
+      setMaritimeError(null);
+      setMaritimeLoading(true);
+      try {
+        const data = await getMaritimeForecast(code, {
+          forceRefresh: maritimeReloadKey > 0,
+        });
+        if (!cancelled) {
+          setMaritimeForecast(data);
+        }
+      } catch {
+        if (!cancelled) {
+          setMaritimeForecast(null);
+          setMaritimeError("Data maritim BMKG belum tersedia.");
+        }
+      } finally {
+        if (!cancelled) {
+          setMaritimeLoading(false);
+        }
+      }
+    }
+    void loadMaritime();
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveMaritimeZoneCode, maritimeReloadKey]);
+
+  useEffect(() => {
+    if (!locAdm4 || (locLat === 0 && locLon === 0)) return;
+    let cancelled = false;
+    async function loadMarineCurrent() {
+      try {
+        const current = await getOpenMeteoMarine(locLat, locLon, locTimezone);
+        if (!cancelled) {
+          setMarineCurrent(current);
+        }
+      } catch {
+        if (!cancelled) {
+          setMarineCurrent(null);
+        }
+      }
+    }
+    void loadMarineCurrent();
+    return () => {
+      cancelled = true;
+    };
+  }, [locAdm4, locLat, locLon, locTimezone]);
+
+  useEffect(() => {
+    const others = savedLocations.filter((loc) => loc.adm4 !== adm4);
+    if (others.length === 0) return;
+    let cancelled = false;
+
+    async function loadSavedSnapshots() {
+      const results = await Promise.allSettled(
+        others.map(async (loc) => {
+          const [fc, warnRes] = await Promise.all([
+            getForecast(loc.adm4),
+            getWarningsForLocation(loc).catch(() => ({ warnings: [] as WeatherWarning[], updatedAt: null })),
+          ]);
+          return {
+            adm4: loc.adm4,
+            snapshot: {
+              temperature: fc.current.temperature,
+              weather: fc.current.weather,
+              localDatetime: fc.current.localDatetime,
+              warnings: warnRes.warnings,
+            } satisfies SavedSnapshot,
+          };
+        }),
+      );
+
+      if (cancelled) return;
+      setSavedSnapshots((prev) => {
+        const next = { ...prev };
+        for (const res of results) {
+          if (res.status === "fulfilled") {
+            next[res.value.adm4] = res.value.snapshot;
+          }
+        }
+        return next;
+      });
+    }
+
+    void loadSavedSnapshots();
+    return () => {
+      cancelled = true;
+    };
+  }, [savedLocations, adm4]);
 
   useEffect(() => {
     if (!locAdm4) return;
@@ -531,7 +805,9 @@ export function WeatherApp() {
   );
   const summary = forecast && active ? buildSummary(forecast.slots, active) : "";
   const recommendations =
-    forecast && active ? buildRecommendations(active, forecast.slots, comparisonMap) : [];
+    forecast && active
+      ? buildRecommendations(active, forecast.slots, comparisonMap, airQuality)
+      : [];
   const rangeSlots = selectedDay?.slots ?? forecast?.days[0]?.slots ?? [];
   const rangeTemps = rangeSlots.map((slot) => slot.temperature);
   const weekTemps = forecast?.slots.map((slot) => slot.temperature) ?? [];
@@ -542,6 +818,17 @@ export function WeatherApp() {
     if (!forecast) return "Memuat lokasi";
     return `${forecast.location.desa}, ${forecast.location.kotkab}`;
   }, [forecast]);
+
+  const currentSavedEntry = useMemo(
+    () =>
+      forecast
+        ? savedLocations.find((loc) => loc.adm4 === forecast.location.adm4) ?? null
+        : null,
+    [savedLocations, forecast],
+  );
+  const isCurrentSaved = currentSavedEntry !== null;
+
+  const shareUrl = buildLocationShareUrl(forecast?.location.adm4 ?? adm4);
 
   const analysisRelative = forecast?.analysisDate
     ? formatRelativeTime(forecast.analysisDate, nowMs)
@@ -560,6 +847,41 @@ export function WeatherApp() {
           });
     return simulatedAlert ? [simulatedAlert, ...evaluated] : evaluated;
   }, [quakes, warnings, forecast?.location, alertPrefs, nowMs, simulatedAlert]);
+
+  const savedAlertMap = useMemo(() => {
+    const map = new Map<string, EmergencyAlert[]>();
+    if (nowMs === null) return map;
+    for (const loc of savedLocations) {
+      if (loc.adm4 === locAdm4) continue;
+      const snapWarnings = savedSnapshots[loc.adm4]?.warnings ?? [];
+      const evaluated = evaluateEmergencyAlerts({
+        quakes,
+        warnings: snapWarnings,
+        location: loc,
+        preferences: alertPrefs,
+        nowMs,
+      });
+      if (evaluated.length > 0) {
+        map.set(loc.adm4, evaluated);
+      }
+    }
+    return map;
+  }, [savedLocations, savedSnapshots, locAdm4, quakes, alertPrefs, nowMs]);
+
+  const savedLocationAlerts = useMemo<SavedLocationAlertSummary[]>(() => {
+    const items: SavedLocationAlertSummary[] = [];
+    for (const loc of savedLocations) {
+      const list = savedAlertMap.get(loc.adm4);
+      if (!list || list.length === 0) continue;
+      items.push({
+        location: loc,
+        count: list.length,
+        critical: list.some((a) => a.severity === "critical"),
+        topTitle: list[0].title,
+      });
+    }
+    return items;
+  }, [savedLocations, savedAlertMap]);
 
   const hasCriticalAlert = activeAlerts.some((alert) => alert.severity === "critical");
   const hasAnyAlert = activeAlerts.length > 0;
@@ -603,6 +925,52 @@ export function WeatherApp() {
     setInfoOpen(true);
   }
 
+  function openShareWeather() {
+    setShareInitialTab("weather");
+    setShareAlertTarget(activeAlerts[0] ?? null);
+    setShareOpen(true);
+  }
+
+  function openShareAlert(alert: EmergencyAlert) {
+    setShareInitialTab("alert");
+    setShareAlertTarget(alert);
+    setShareOpen(true);
+  }
+
+  function handleToggleSaveCurrent() {
+    if (!forecast) return;
+    setSavedFeedback(null);
+    if (isCurrentSaved) {
+      setLabelEditorAdm4(forecast.location.adm4);
+      setSearchOpen(true);
+      return;
+    }
+    const result = saveLocation(forecast.location);
+    if (!result.saved && result.reason === "limit") {
+      setSavedFeedback(`Maksimal ${MAX_SAVED_LOCATIONS} lokasi tersimpan. Hapus salah satu dulu.`);
+      setSearchOpen(true);
+      return;
+    }
+    setLabelEditorAdm4(forecast.location.adm4);
+    setSavedFeedback(`Disimpan: ${forecast.location.desa}. Pilih label di pencarian jika perlu.`);
+  }
+
+  function handleSaveCurrentFromSheet() {
+    if (!forecast) return;
+    setSavedFeedback(null);
+    const result = saveLocation(forecast.location);
+    if (!result.saved && result.reason === "limit") {
+      setSavedFeedback(`Maksimal ${MAX_SAVED_LOCATIONS} lokasi tersimpan. Hapus salah satu dulu.`);
+      return;
+    }
+    setLabelEditorAdm4(forecast.location.adm4);
+  }
+
+  function scrollToMap() {
+    const target = document.getElementById("peta-radar");
+    target?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   async function refreshAll() {
     const targetAdm4 = isAdm4(adm4) ? adm4 : DEFAULT_ADM4;
     setRefreshing(true);
@@ -625,7 +993,7 @@ export function WeatherApp() {
       if (nextQuakes) {
         setQuakes(nextQuakes);
       }
-      const [nextWarnings, nextExternal] = await Promise.all([
+      const [nextWarnings, nextExternal, nextAq, nextMaritime] = await Promise.all([
         getWarningsForLocation(nextForecast.location, {
           forceRefresh: true,
         }).catch(() => null),
@@ -637,6 +1005,12 @@ export function WeatherApp() {
               { forceRefresh: true },
             ).catch(() => null)
           : Promise.resolve(null),
+        nextForecast.location.lat !== 0 || nextForecast.location.lon !== 0
+          ? getAirQualityForLocation(nextForecast.location, { forceRefresh: true }).catch(() => null)
+          : Promise.resolve(null),
+        effectiveMaritimeZoneCode
+          ? getMaritimeForecast(effectiveMaritimeZoneCode, { forceRefresh: true }).catch(() => null)
+          : Promise.resolve(null),
       ]);
       if (nextWarnings) {
         setWarnings(nextWarnings.warnings);
@@ -645,6 +1019,14 @@ export function WeatherApp() {
       if (nextExternal) {
         setExternalForecast(nextExternal);
         setExternalError(null);
+      }
+      if (nextAq) {
+        setAirQuality(nextAq);
+        setAirQualityError(null);
+      }
+      if (nextMaritime) {
+        setMaritimeForecast(nextMaritime);
+        setMaritimeError(null);
       }
       const checkedAt = Date.now();
       setLastAlertCheckAt(checkedAt);
@@ -669,10 +1051,14 @@ export function WeatherApp() {
 
   function chooseVillage(village: Village) {
     storeAdm4(village.adm4);
+    updateUrlAdm4(village.adm4);
     setPickedAdm4(village.adm4);
+    setSelectedMaritimeZoneCode(null);
     setSearchOpen(false);
     setQuery("");
     setLocationNote(null);
+    setSavedFeedback(null);
+    setLabelEditorAdm4(null);
   }
 
   function locateMe() {
@@ -690,7 +1076,9 @@ export function WeatherApp() {
             throw new Error("Lokasi ini di luar jangkauan kelurahan Indonesia.");
           }
           storeAdm4(payload.village.adm4);
+          updateUrlAdm4(payload.village.adm4);
           setPickedAdm4(payload.village.adm4);
+          setSelectedMaritimeZoneCode(null);
           setLocationNote(
             `Lokasi dicocokkan ke ${payload.village.desa}, sekitar ${payload.distanceKm} km dari titik GPS.`,
           );
@@ -719,22 +1107,57 @@ export function WeatherApp() {
               <LangitLogo className="size-5 shrink-0" />
               <p className="text-sm font-medium tracking-[0.18em] text-white/70">LANGIT</p>
             </div>
-            <button
-              type="button"
-              onClick={() => setSearchOpen(true)}
-              className="mt-1 flex max-w-full items-center gap-2 text-left"
-            >
-              <MapPin className="size-4 shrink-0" />
-              <span className="truncate text-lg font-medium">{locationLabel}</span>
-            </button>
+            <div className="mt-1 flex max-w-full items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSearchOpen(true)}
+                className="flex min-w-0 items-center gap-2 text-left"
+              >
+                <MapPin className="size-4 shrink-0" />
+                <span className="truncate text-lg font-medium">{locationLabel}</span>
+              </button>
+              {forecast ? (
+                <button
+                  type="button"
+                  onClick={handleToggleSaveCurrent}
+                  aria-label={
+                    isCurrentSaved ? "Kelola label lokasi tersimpan" : "Simpan lokasi ini"
+                  }
+                  title={isCurrentSaved ? "Lokasi tersimpan — kelola label" : "Simpan lokasi ini"}
+                  className={cn(
+                    "inline-flex size-7 shrink-0 items-center justify-center rounded-full transition",
+                    isCurrentSaved
+                      ? "bg-white/25 text-amber-200 hover:bg-white/35"
+                      : "bg-white/10 text-white/75 hover:bg-white/20 hover:text-white",
+                  )}
+                >
+                  {isCurrentSaved ? (
+                    <BookmarkCheck className="size-4" aria-hidden />
+                  ) : (
+                    <Bookmark className="size-4" aria-hidden />
+                  )}
+                </button>
+              ) : null}
+            </div>
             {forecast ? (
               <p className="mt-1 truncate text-sm text-white/70">
                 {forecast.location.kecamatan}, {forecast.location.provinsi}
               </p>
             ) : null}
           </div>
-          <div className="flex shrink-0 gap-2">
+          <div className="flex shrink-0 gap-1.5 sm:gap-2">
             <PwaInstallButton />
+            <Button
+              variant="secondary"
+              size="icon-lg"
+              className="hidden rounded-full bg-white/15 text-white hover:bg-white/25 sm:inline-flex"
+              onClick={openShareWeather}
+              disabled={!forecast}
+              aria-label="Bagikan kartu cuaca"
+              title="Bagikan kartu cuaca"
+            >
+              <Share2 />
+            </Button>
             <Button
               variant="secondary"
               size="icon-lg"
@@ -792,12 +1215,82 @@ export function WeatherApp() {
           </div>
         </header>
 
+        {savedLocations.length > 0 ? (
+          <nav
+            aria-label="Lokasi tersimpan"
+            className="mt-3 flex items-center gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            {savedLocations.map((loc) => {
+              const isActiveLoc = loc.adm4 === adm4;
+              const snap = savedSnapshots[loc.adm4];
+              const locAlerts = isActiveLoc ? activeAlerts : savedAlertMap.get(loc.adm4) ?? [];
+              const locCritical = locAlerts.some((a) => a.severity === "critical");
+              const tempValue = isActiveLoc
+                ? forecast?.current.temperature
+                : snap?.temperature;
+              const weatherCode = isActiveLoc
+                ? forecast?.current.weather
+                : snap?.weather;
+              const localDt = isActiveLoc
+                ? forecast?.current.localDatetime
+                : snap?.localDatetime;
+
+              return (
+                <button
+                  key={loc.adm4}
+                  type="button"
+                  onClick={() => chooseVillage(loc)}
+                  className={cn(
+                    "relative inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium backdrop-blur transition",
+                    isActiveLoc
+                      ? "border-white/50 bg-white text-slate-900 shadow-xs"
+                      : "border-white/20 bg-white/10 text-white hover:bg-white/20",
+                  )}
+                >
+                  {locAlerts.length > 0 ? (
+                    <span
+                      aria-label="Ada peringatan aktif"
+                      className={cn(
+                        "size-2 shrink-0 rounded-full",
+                        locCritical ? "bg-red-500" : "bg-amber-400",
+                      )}
+                    />
+                  ) : null}
+                  <span>{loc.label || loc.desa}</span>
+                  {weatherCode !== undefined && localDt ? (
+                    <WeatherIcon
+                      code={weatherCode}
+                      localDatetime={localDt}
+                      className={cn("size-3.5", isActiveLoc ? "text-slate-700" : "text-white/90")}
+                    />
+                  ) : null}
+                  {tempValue !== undefined ? (
+                    <span
+                      className={cn(
+                        "tabular-nums",
+                        isActiveLoc ? "text-slate-600" : "text-white/80",
+                      )}
+                    >
+                      {Math.round(tempValue)}°
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </nav>
+        ) : null}
+
         {isOffline ? (
           <p role="status" className="mt-3 text-sm text-white/80">
             Mode luring — menampilkan data terakhir yang tersimpan jika tersedia.
           </p>
         ) : null}
         {locationNote ? <p className="mt-3 text-sm text-white/80">{locationNote}</p> : null}
+        {savedFeedback && !searchOpen ? (
+          <p role="status" className="mt-3 text-xs text-white/85">
+            {savedFeedback}
+          </p>
+        ) : null}
 
         <EmergencyAlertBanner
           alerts={activeAlerts}
@@ -1102,6 +1595,108 @@ export function WeatherApp() {
             </>
           ) : null}
 
+          {forecast ? (
+            <section
+              aria-label="Alat cepat"
+              className="mt-6 flex flex-wrap items-center gap-2"
+            >
+              <button
+                type="button"
+                onClick={() => setCommuteOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/12 px-3.5 py-2 text-xs font-medium text-white backdrop-blur transition hover:bg-white/22"
+              >
+                <Route className="size-3.5" aria-hidden />
+                Rute Komuter
+              </button>
+              <button
+                type="button"
+                onClick={scrollToMap}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/12 px-3.5 py-2 text-xs font-medium text-white backdrop-blur transition hover:bg-white/22"
+              >
+                <Radar className="size-3.5" aria-hidden />
+                Peta Radar
+              </button>
+              <button
+                type="button"
+                onClick={openShareWeather}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/12 px-3.5 py-2 text-xs font-medium text-white backdrop-blur transition hover:bg-white/22"
+              >
+                <Share2 className="size-3.5" aria-hidden />
+                Bagikan Kartu
+              </button>
+              <button
+                type="button"
+                onClick={() => setEmbedOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/12 px-3.5 py-2 text-xs font-medium text-white backdrop-blur transition hover:bg-white/22"
+              >
+                <Code2 className="size-3.5" aria-hidden />
+                Widget Embed
+              </button>
+            </section>
+          ) : null}
+
+          {forecast ? (
+            <EnvironmentPanel
+              airQuality={airQuality}
+              airQualityLoading={airQualityLoading}
+              airQualityError={airQualityError}
+              onRetryAirQuality={() => setAirQualityReloadKey((value) => value + 1)}
+              maritimeZones={maritimeMatch.provinceZones}
+              allMaritimeZones={allMaritimeZones}
+              selectedZoneCode={effectiveMaritimeZoneCode}
+              onSelectZoneCode={(code) => setSelectedMaritimeZoneCode(code)}
+              maritimeForecast={maritimeForecast}
+              maritimeLoading={maritimeLoading}
+              maritimeError={maritimeError}
+              onRetryMaritime={() => setMaritimeReloadKey((value) => value + 1)}
+              marineCurrent={marineCurrent}
+              nowMs={nowMs}
+            />
+          ) : null}
+
+          <WeatherMapSection
+            location={forecast?.location ?? null}
+            savedLocations={savedLocations}
+            localWarnings={warnings}
+            quakes={quakes}
+            onSelectQuake={(quake) =>
+              setDetailAlert(earthquakeToAlert(quake, forecast?.location ?? null))
+            }
+            onSelectWarning={(warning) => {
+              const matched = activeAlerts.find(
+                (alert) => alert.id === `weather:${warning.id}`,
+              );
+              if (matched) {
+                setDetailAlert(matched);
+                return;
+              }
+              setDetailAlert({
+                id: `weather:${warning.id}`,
+                kind: "weather",
+                severity:
+                  warning.severity === "Extreme" || warning.severity === "Severe"
+                    ? "critical"
+                    : "high",
+                categoryLabel: "PERINGATAN DINI CUACA",
+                title: warning.headline,
+                subtitle: `${warning.event} · ${warning.province}`,
+                description: warning.description,
+                issuedAt: warning.effective,
+                expiresAt: warning.expires,
+                distanceKm: null,
+                magnitude: null,
+                depth: null,
+                potential: null,
+                felt: null,
+                imageUrl: warning.infographic,
+                sourceLabel: warning.senderName || "BMKG Nowcast",
+                sourceUrl: warning.url,
+                guidance:
+                  "Waspadai perubahan cuaca ekstrem di area peringatan dan ikuti pembaruan resmi BMKG.",
+              });
+            }}
+          />
+
           {quakes?.latest ? (
             <section className="mt-4 rounded-3xl bg-black/20 p-4 backdrop-blur">
               <button
@@ -1213,18 +1808,30 @@ export function WeatherApp() {
             Sumber utama:{" "}
             <a className="underline underline-offset-4" href="https://www.bmkg.go.id/data/prakiraan-cuaca" target="_blank" rel="noreferrer">
               BMKG
-            </a>
-            . Pembanding global:{" "}
+            </a>{" "}
+            (Cuaca, Gempa, PM2.5, Maritim). Pembanding, AQI &amp; laut:{" "}
             <a className="underline underline-offset-4" href="https://open-meteo.com/" target="_blank" rel="noreferrer">
               Open-Meteo
             </a>{" "}
-            (CC BY 4.0).{" "}
+            (CC BY 4.0). Radar:{" "}
+            <a className="underline underline-offset-4" href="https://www.rainviewer.com/" target="_blank" rel="noreferrer">
+              RainViewer
+            </a>
+            . Peta: © Esri.{" "}
             <button
               type="button"
               onClick={() => setComparisonSheetOpen(true)}
               className="underline underline-offset-4 transition hover:text-white"
             >
               Pembanding prakiraan
+            </button>
+            {" · "}
+            <button
+              type="button"
+              onClick={() => setEmbedOpen(true)}
+              className="underline underline-offset-4 transition hover:text-white"
+            >
+              Widget Embed
             </button>
           </p>
           {forecast?.analysisDate ? (
@@ -1251,6 +1858,24 @@ export function WeatherApp() {
               </button>
             </p>
           )}
+          <div className="mt-4 flex flex-col gap-3 rounded-2xl border border-white/15 bg-white/10 px-4 py-3 backdrop-blur sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <p className="font-medium text-white">Langit gratis &amp; bebas iklan mengganggu.</p>
+              <p className="mt-0.5 text-xs text-white/75">
+                Dukung pengembangan dengan traktir kopi lewat Saweria (QRIS, GoPay, OVO, Dana).
+              </p>
+            </div>
+            <a
+              href="https://saweria.co/fauzanalfi"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full bg-white px-4 text-xs font-semibold text-slate-900 transition hover:bg-white/90"
+            >
+              <Coffee className="size-3.5" aria-hidden />
+              Traktir Kopi via Saweria
+              <ExternalLink className="size-3 opacity-70" aria-hidden />
+            </a>
+          </div>
           <p className="mt-3 border-t border-white/15 pt-3 text-white/75">
             Dibuat oleh <span className="font-medium text-white">Fauzan Alfi</span> ·{" "}
             <a
@@ -1266,6 +1891,35 @@ export function WeatherApp() {
       </div>
 
       <PwaInstallSheet />
+
+      <ShareCardDialog
+        open={shareOpen}
+        onOpenChange={setShareOpen}
+        initialTab={shareInitialTab}
+        forecast={forecast}
+        slot={active}
+        comparison={activeComparison}
+        minTemp={rangeTemps.length ? Math.min(...rangeTemps) : 0}
+        maxTemp={rangeTemps.length ? Math.max(...rangeTemps) : 0}
+        airQuality={airQuality}
+        advice={recommendations}
+        alert={shareAlertTarget}
+        shareUrl={shareUrl}
+      />
+
+      <CommuteSheet
+        open={commuteOpen}
+        onOpenChange={setCommuteOpen}
+        currentLocation={forecast?.location ?? null}
+        savedLocations={savedLocations}
+      />
+
+      <EmbedBuilderDialog
+        open={embedOpen}
+        onOpenChange={setEmbedOpen}
+        adm4={forecast?.location.adm4 ?? adm4}
+        locationLabel={locationLabel}
+      />
 
       <ComparisonSheet
         open={comparisonSheetOpen}
@@ -1298,6 +1952,8 @@ export function WeatherApp() {
         onCheckNow={() => void checkEmergencyUpdates("manual")}
         onSelectAlert={(alert) => setDetailAlert(alert)}
         onSimulateAlert={handleSimulateAlert}
+        savedLocationAlerts={savedLocationAlerts}
+        onSelectSavedLocation={(loc) => chooseVillage(loc)}
       />
 
       <EmergencyAlertDialog
@@ -1308,6 +1964,7 @@ export function WeatherApp() {
         }}
         timeZone={forecast?.location.timezone ?? "Asia/Jakarta"}
         nowMs={nowMs}
+        onShareAlert={(alert) => openShareAlert(alert)}
       />
 
       <BmkgInfoDialog
@@ -1315,6 +1972,8 @@ export function WeatherApp() {
         onOpenChange={setInfoOpen}
         forecast={forecast}
         externalForecast={externalForecast}
+        airQuality={airQuality}
+        maritimeForecast={maritimeForecast}
         comparisonMode={comparisonMode}
         onChangeComparisonMode={setComparisonDisplayMode}
         warningsCount={warnings.length}
@@ -1326,10 +1985,19 @@ export function WeatherApp() {
         onRefresh={() => void refreshAll()}
       />
 
-      <Sheet open={searchOpen} onOpenChange={setSearchOpen}>
+      <Sheet
+        open={searchOpen}
+        onOpenChange={(nextOpen) => {
+          setSearchOpen(nextOpen);
+          if (!nextOpen) {
+            setSavedFeedback(null);
+            setLabelEditorAdm4(null);
+          }
+        }}
+      >
         <SheetContent
           side="bottom"
-          className="mx-auto max-h-[85dvh] max-w-lg rounded-t-3xl sm:bottom-6 sm:rounded-3xl"
+          className="mx-auto max-h-[85dvh] max-w-lg overflow-y-auto rounded-t-3xl sm:bottom-6 sm:rounded-3xl"
         >
           <SheetHeader>
             <SheetTitle>Cari lokasi</SheetTitle>
@@ -1338,6 +2006,147 @@ export function WeatherApp() {
             </SheetDescription>
           </SheetHeader>
           <div className="space-y-4 px-4 pb-6">
+            <section className="space-y-2.5 rounded-2xl border bg-muted/35 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-medium tracking-wide text-muted-foreground">
+                  LOKASI TERSIMPAN ({savedLocations.length}/{MAX_SAVED_LOCATIONS})
+                </h3>
+                {forecast && !isCurrentSaved ? (
+                  <button
+                    type="button"
+                    onClick={handleSaveCurrentFromSheet}
+                    className="inline-flex items-center gap-1 rounded-full bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground transition hover:bg-primary/90"
+                  >
+                    <Bookmark className="size-3" aria-hidden />
+                    Simpan lokasi saat ini
+                  </button>
+                ) : null}
+              </div>
+
+              {savedFeedback ? (
+                <p className="rounded-xl bg-amber-500/15 px-2.5 py-1.5 text-xs text-foreground">
+                  {savedFeedback}
+                </p>
+              ) : null}
+
+              {savedLocations.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  Belum ada lokasi tersimpan. Simpan hingga {MAX_SAVED_LOCATIONS} kelurahan untuk
+                  memantau cuaca &amp; peringatan di rumah, kantor, atau rumah orang tua.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {savedLocations.map((loc: SavedLocation) => {
+                    const isActiveLoc = loc.adm4 === adm4;
+                    const snap = savedSnapshots[loc.adm4];
+                    const locAlerts = isActiveLoc ? activeAlerts : savedAlertMap.get(loc.adm4) ?? [];
+                    const isEditing = labelEditorAdm4 === loc.adm4;
+
+                    return (
+                      <li
+                        key={loc.adm4}
+                        className="rounded-xl border bg-background p-2.5"
+                      >
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => chooseVillage(loc)}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <div className="flex items-center gap-1.5">
+                              {loc.label ? (
+                                <Badge variant="secondary" className="rounded-full text-[10px]">
+                                  {loc.label}
+                                </Badge>
+                              ) : null}
+                              <span className="truncate text-sm font-medium">{loc.desa}</span>
+                              {locAlerts.length > 0 ? (
+                                <span
+                                  className={cn(
+                                    "size-2 shrink-0 rounded-full",
+                                    locAlerts.some((a) => a.severity === "critical")
+                                      ? "bg-red-500"
+                                      : "bg-amber-400",
+                                  )}
+                                  title="Ada peringatan aktif"
+                                />
+                              ) : null}
+                            </div>
+                            <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                              {loc.kecamatan}, {loc.kotkab}
+                              {snap && !isActiveLoc ? ` · ${Math.round(snap.temperature)}°C` : ""}
+                            </p>
+                          </button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 rounded-full px-2 text-[11px]"
+                            onClick={() =>
+                              setLabelEditorAdm4((prev) => (prev === loc.adm4 ? null : loc.adm4))
+                            }
+                          >
+                            Label
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            className="size-7 rounded-full text-muted-foreground hover:text-destructive"
+                            aria-label={`Hapus ${loc.desa} dari lokasi tersimpan`}
+                            onClick={() => {
+                              removeSavedLocation(loc.adm4);
+                              if (labelEditorAdm4 === loc.adm4) setLabelEditorAdm4(null);
+                            }}
+                          >
+                            <Trash2 className="size-3.5" />
+                          </Button>
+                        </div>
+
+                        {isEditing ? (
+                          <div className="mt-2 flex flex-wrap gap-1.5 border-t pt-2">
+                            {SAVED_LABEL_PRESETS.map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() => {
+                                  updateSavedLocationLabel(
+                                    loc.adm4,
+                                    loc.label === preset ? undefined : preset,
+                                  );
+                                  setLabelEditorAdm4(null);
+                                }}
+                                className={cn(
+                                  "rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition",
+                                  loc.label === preset
+                                    ? "border-primary bg-primary text-primary-foreground"
+                                    : "bg-muted/40 text-foreground hover:bg-muted",
+                                )}
+                              >
+                                {preset}
+                              </button>
+                            ))}
+                            {loc.label ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  updateSavedLocationLabel(loc.adm4, undefined);
+                                  setLabelEditorAdm4(null);
+                                }}
+                                className="rounded-full border px-2.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+                              >
+                                Hapus label
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+
             <Input
               value={query}
               onChange={(event) => setQuery(event.target.value)}

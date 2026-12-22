@@ -1,6 +1,6 @@
 "use client";
 
-import { Clock3, ExternalLink, LayoutPanelTop, PanelBottomOpen, RefreshCw, X } from "lucide-react";
+import { Clock3, Coffee, ExternalLink, LayoutPanelTop, PanelBottomOpen, RefreshCw, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,9 +18,10 @@ import {
   getForecastCycleHours,
   zoneLabel,
 } from "@/lib/bmkg-time";
+import type { AirQualityReport } from "@/lib/air-quality";
 import type { ComparisonDisplayMode } from "@/lib/comparison-preferences";
 import type { OpenMeteoForecast } from "@/lib/open-meteo";
-import type { Earthquake, ForecastResponse } from "@/lib/types";
+import type { Earthquake, ForecastResponse, MaritimeForecast } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type BmkgInfoDialogProps = {
@@ -28,6 +29,8 @@ type BmkgInfoDialogProps = {
   onOpenChange: (open: boolean) => void;
   forecast: ForecastResponse | null;
   externalForecast: OpenMeteoForecast | null;
+  airQuality?: AirQualityReport | null;
+  maritimeForecast?: MaritimeForecast | null;
   comparisonMode: ComparisonDisplayMode;
   onChangeComparisonMode: (mode: ComparisonDisplayMode) => void;
   warningsCount: number;
@@ -41,9 +44,12 @@ type BmkgInfoDialogProps = {
 
 const DOC_LINKS = [
   { label: "Prakiraan Cuaca BMKG", href: "https://www.bmkg.go.id/data/prakiraan-cuaca" },
+  { label: "Kualitas Udara (PM2.5) BMKG", href: "https://www.bmkg.go.id/data/kualitas-udara" },
+  { label: "Cuaca Maritim BMKG", href: "https://www.bmkg.go.id/data/maritim" },
   { label: "Peringatan Dini (CAP)", href: "https://www.bmkg.go.id/data/cap" },
   { label: "Gempa Bumi BMKG", href: "https://www.bmkg.go.id/data/gempabumi" },
   { label: "Open-Meteo (CC BY 4.0)", href: "https://open-meteo.com/" },
+  { label: "RainViewer Radar API", href: "https://www.rainviewer.com/api.html" },
 ];
 
 export function BmkgInfoDialog({
@@ -51,6 +57,8 @@ export function BmkgInfoDialog({
   onOpenChange,
   forecast,
   externalForecast,
+  airQuality,
+  maritimeForecast,
   comparisonMode,
   onChangeComparisonMode,
   warningsCount,
@@ -168,6 +176,40 @@ export function BmkgInfoDialog({
                 latestEarthquake
                   ? `M ${latestEarthquake.magnitude} · ${latestEarthquake.region}`
                   : "Belum tersedia"
+              }
+            />
+            <StatusRow
+              title="Kualitas Udara (PM2.5)"
+              badge="Per jam"
+              timestamp={
+                airQuality?.fetchedAt
+                  ? `${formatClockTime(airQuality.fetchedAt, timeZone)} ${zone}`
+                  : "Belum dimuat"
+              }
+              age={airQuality?.fetchedAt ? formatRelativeTime(airQuality.fetchedAt, nowMs) : null}
+              meta={
+                airQuality
+                  ? `${airQuality.sourceLabel}${airQuality.effectivePm25 !== null ? ` · ${airQuality.effectivePm25.toFixed(1)} µg/m³` : ""}`
+                  : "Stasiun BMKG & model CAMS Open-Meteo"
+              }
+            />
+            <StatusRow
+              title="Cuaca Maritim BMKG"
+              badge="2× sehari"
+              timestamp={
+                maritimeForecast?.fetchedAt
+                  ? `${formatClockTime(maritimeForecast.fetchedAt, timeZone)} ${zone}`
+                  : "Belum dimuat"
+              }
+              age={
+                maritimeForecast?.fetchedAt
+                  ? formatRelativeTime(maritimeForecast.fetchedAt, nowMs)
+                  : null
+              }
+              meta={
+                maritimeForecast
+                  ? `${maritimeForecast.name}${maritimeForecast.current?.waveHeight !== null && maritimeForecast.current?.waveHeight !== undefined ? ` · Gelombang ${maritimeForecast.current.waveHeight.toFixed(1)} m (${maritimeForecast.current.waveCat})` : ""}`
+                  : "Data perairan resmi BMKG"
               }
             />
           </div>
@@ -299,7 +341,8 @@ export function BmkgInfoDialog({
         <footer className="space-y-2 border-t pt-3 text-xs text-muted-foreground">
           <p>
             Sumber utama berasal dari Data Terbuka BMKG (batas akses publik 60 permintaan/menit per
-            IP). Data pembanding berasal dari Open-Meteo (CC BY 4.0, non-komersial).
+            IP). Data pembanding, AQI lokal, dan suhu laut berasal dari Open-Meteo (CC BY 4.0,
+            non-komersial), sedangkan frame radar hujan berasal dari RainViewer.
           </p>
           <div className="flex flex-wrap gap-x-4 gap-y-1.5">
             {DOC_LINKS.map((link) => (
@@ -314,6 +357,18 @@ export function BmkgInfoDialog({
                 <ExternalLink className="size-3" aria-hidden />
               </a>
             ))}
+          </div>
+          <div className="border-t pt-2.5">
+            <a
+              href="https://saweria.co/fauzanalfi"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 font-medium text-foreground underline underline-offset-4 transition hover:opacity-80"
+            >
+              <Coffee className="size-3.5" aria-hidden />
+              Dukung pengembangan Langit via Saweria
+              <ExternalLink className="size-3 opacity-70" aria-hidden />
+            </a>
           </div>
         </footer>
       </DialogContent>
