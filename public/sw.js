@@ -1,4 +1,4 @@
-const SHELL_CACHE = "langit-shell-v2";
+const SHELL_CACHE = "langit-shell-v3";
 const DATA_CACHE = "langit-data-v1";
 const KEEP_CACHES = new Set([SHELL_CACHE, DATA_CACHE]);
 
@@ -17,6 +17,10 @@ function getShellUrls(scopeUrl) {
 
 function isBmkgHost(hostname) {
   return hostname === "www.bmkg.go.id" || hostname.endsWith(".bmkg.go.id");
+}
+
+function isOpenMeteoHost(hostname) {
+  return hostname === "api.open-meteo.com";
 }
 
 function isDevInternalPath(pathname) {
@@ -172,7 +176,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (isBmkgHost(url.hostname)) {
+  if (isBmkgHost(url.hostname) || isOpenMeteoHost(url.hostname)) {
     event.respondWith(networkFirst(request, DATA_CACHE));
   }
 });

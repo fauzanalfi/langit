@@ -1,3 +1,4 @@
+import { formatBmkgLocalDatetime } from "@/lib/local-datetime";
 import { buildSummary } from "@/lib/summary";
 import type {
   CapCertainty,
@@ -136,13 +137,15 @@ function slotFromBmkg(slot: BmkgSlot): ForecastSlot | null {
 }
 
 function dayLabel(localDatetime: string, timeZone: string) {
-  const date = new Date(localDatetime.replace(" ", "T"));
-  return new Intl.DateTimeFormat("id-ID", {
-    weekday: "long",
-    day: "numeric",
-    month: "short",
+  return formatBmkgLocalDatetime(
+    localDatetime,
+    {
+      weekday: "long",
+      day: "numeric",
+      month: "short",
+    },
     timeZone,
-  }).format(date);
+  );
 }
 
 function dominantWeather(slots: ForecastSlot[]) {

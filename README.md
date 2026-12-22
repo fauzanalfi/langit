@@ -53,10 +53,11 @@ Aplikasi ini dirancang dengan arsitektur **100% statis (*client-side*)**: seluru
 - **Pencarian Wilayah dan Deteksi Lokasi (GPS)**: Pencarian cepat lintas nama desa/kelurahan, kecamatan, kabupaten/kota, hingga provinsi, pintasan 7 kota utama (Jakarta, Bandung, Surabaya, Medan, Denpasar, Makassar, Jayapura), serta pencocokan koordinat GPS perangkat ke kelurahan terdekat.
 - **Peringatan Darurat dan Notifikasi**: Pemantauan otomatis setiap 2 menit selama aplikasi terbuka untuk potensi tsunami (cakupan seluruh Indonesia), gempa bumi signifikan (ambang magnitudo `4.5+`–`6.0+` dan radius `150 km` / `300 km` / `500 km` / semua), serta peringatan dini cuaca ekstrem *nowcast* BMKG (pencocokan nama kecamatan/desa dan poligon koordinat CAP). Dilengkapi notifikasi sistem browser, nada Web Audio, getaran perangkat, peta guncangan (*shakemap*), infografik, serta mode **Simulasi Peringatan** (tsunami, gempa, badai) untuk pengujian aman.
 - **Informasi Gempa Bumi BMKG**: Menampilkan gempa terbaru, daftar gempa M 5,0+, dan gempa dirasakan (skala MMI) beserta estimasi jarak dari lokasi terpilih dan status potensi tsunami.
-- **Saran Harian Kontekstual**: Rekomendasi lokal untuk pakaian, payung/jas hujan, makanan, jemuran, dan aktivitas yang menyesuaikan slot prakiraan yang sedang dipilih.
-- **Indikator Kesegaran Data BMKG**: Menampilkan waktu analisis terakhir BMKG (WIB/WITA/WIT), jadwal pemutakhiran resmi setiap jenis data, serta tombol pemeriksaan ulang manual.
+- **Saran Harian Kontekstual**: Rekomendasi lokal untuk pakaian, payung/jas hujan, makanan, jemuran, dan aktivitas yang menggabungkan prakiraan BMKG dan pembanding global Open-Meteo (suhu terasa, peluang hujan %, hembusan angin, indeks UV) dengan lencana keyakinan. Tetap kembali ke mode BMKG murni jika pembanding tidak tersedia.
+- **Pembanding Cuaca Global (Open-Meteo)**: Membandingkan prakiraan BMKG dengan model global terbuka (ECMWF IFS, DWD ICON, NOAA GFS) secara adil per jendela 3 jam, dengan dua mode tampilan yang tersimpan otomatis: **Pola A (Default)** — kartu pembanding inline dan indikator perbedaan di linimasa 3 jam — serta **Pola B (Ringkas)** — halaman utama lebih bersih dengan detail perbandingan di panel bawah.
+- **Indikator Kesegaran Data**: Menampilkan waktu analisis terakhir BMKG (WIB/WITA/WIT) dan pembaruan pembanding Open-Meteo, jadwal pemutakhiran resmi setiap jenis data, serta tombol pemeriksaan ulang manual.
 - **Visual Langit Dinamis**: Latar belakang berbasis HTML5 Canvas (sinar matahari, bintang dan meteor malam, awan berlapis, kabut, hujan miring mengikuti arah/kecepatan angin, hingga kilat badai) yang menyesuaikan kondisi cuaca dan waktu, serta menghormati preferensi aksesibilitas `prefers-reduced-motion`.
-- **PWA dan Dukungan Luring**: Dapat dipasang ke layar utama iOS dan Android (dilengkapi panduan pemasangan interaktif serta deteksi *in-app browser*), dengan *Service Worker* kustom (`public/sw.js`) yang menyimpan aset aplikasi, indeks wilayah, dan data BMKG terakhir untuk akses saat luring.
+- **PWA dan Dukungan Luring**: Dapat dipasang ke layar utama iOS dan Android (dilengkapi panduan pemasangan interaktif serta deteksi *in-app browser*), dengan *Service Worker* kustom (`public/sw.js`) yang menyimpan aset aplikasi, indeks wilayah, data BMKG, dan cache Open-Meteo terakhir untuk akses saat luring.
 
 ## Teknologi
 
@@ -70,20 +71,22 @@ Aplikasi ini dirancang dengan arsitektur **100% statis (*client-side*)**: seluru
 
 ## Sumber Data dan Arsitektur
 
-Seluruh data diambil langsung dari peramban pengguna ke endpoint publik Data Terbuka BMKG (batas akses publik: 60 permintaan/menit per IP):
+Seluruh data diambil langsung dari peramban pengguna ke endpoint publik Data Terbuka BMKG (batas akses publik: 60 permintaan/menit per IP) serta Open-Meteo (non-komersial, tanpa API key, CORS penuh):
 
-| Jenis Data | Endpoint BMKG | Jadwal Pembaruan BMKG | Cache Aplikasi |
+| Jenis Data | Endpoint | Jadwal Pembaruan Sumber | Cache Aplikasi |
 | --- | --- | --- | --- |
 | Prakiraan Cuaca (3 hari, per 3 jam) | `https://www.bmkg.go.id/publik/cuaca/{adm4}` | 2× sehari (siklus 00:00 & 12:00 UTC) | 5 menit |
+| Pembanding Cuaca Global (per jam) | `https://api.open-meteo.com/v1/forecast` | Per jam (model ECMWF IFS / ICON / GFS) | 10 menit |
 | Peringatan Dini Cuaca (*Nowcast* RSS & CAP) | `https://www.bmkg.go.id/alerts/nowcast/id/rss.xml` | *Event-driven* (setiap saat) | 2 menit |
 | Gempa Bumi (Terbaru, M 5,0+, Dirasakan) | `https://www.bmkg.go.id/publik/gempa` (`/m5`, `/dirasakan`) | *Event-driven* (setiap saat) | 2 menit |
 
 **Indeks Wilayah (`public/data/wilayah.json`)**: Berisi 83.760 entri kelurahan/desa beserta kode `adm4` Kemendagri dan titik koordinat yang dibangun dari [`emsifa/api-wilayah-indonesia`](https://github.com/emsifa/api-wilayah-indonesia). Indeks ini **hanya** digunakan untuk pencarian wilayah dan pencocokan koordinat GPS ke kode `adm4` — koordinat tersebut bukan data cuaca BMKG.
 
-Dokumentasi resmi Data Terbuka BMKG:
-- [Prakiraan Cuaca](https://www.bmkg.go.id/data/prakiraan-cuaca)
+Dokumentasi resmi sumber data:
+- [Prakiraan Cuaca BMKG](https://www.bmkg.go.id/data/prakiraan-cuaca)
 - [Peringatan Dini Cuaca (CAP)](https://www.bmkg.go.id/data/cap)
-- [Gempa Bumi](https://www.bmkg.go.id/data/gempabumi)
+- [Gempa Bumi BMKG](https://www.bmkg.go.id/data/gempabumi)
+- [Open-Meteo Weather Forecast API](https://open-meteo.com/en/docs)
 
 ## Memulai
 
@@ -187,4 +190,5 @@ Kontribusi dalam bentuk laporan bug, saran fitur, maupun *pull request* sangat d
 
 - **Lisensi**: Dirilis di bawah [Lisensi MIT](./LICENSE) — Hak Cipta © 2026 [Fauzan Alfi](https://github.com/fauzanalfi) ([Threads @fauzanalfi](https://www.threads.com/@fauzanalfi)).
 - **Sumber Data Cuaca, Peringatan Dini & Gempa**: [BMKG (Badan Meteorologi, Klimatologi, dan Geofisika)](https://www.bmkg.go.id/). Setiap penggunaan ulang atau *fork* wajib tetap mencantumkan BMKG sebagai sumber data sesuai ketentuan [Data Terbuka BMKG](https://www.bmkg.go.id/data/prakiraan-cuaca).
+- **Pembanding Cuaca Global**: [Open-Meteo](https://open-meteo.com/) (model terbuka ECMWF IFS, DWD ICON, NOAA GFS) di bawah lisensi [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 - **Indeks Kode Wilayah**: Kode wilayah Kemendagri melalui [`emsifa/api-wilayah-indonesia`](https://github.com/emsifa/api-wilayah-indonesia).

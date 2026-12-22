@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   Activity,
+  AlertTriangle,
   Bell,
   BellRing,
+  CheckCircle2,
   ChevronRight,
   Clock3,
   Cloud,
@@ -13,6 +15,7 @@ import {
   Info,
   LocateFixed,
   MapPin,
+  Scale,
   Search,
   Wind,
 } from "lucide-react";
@@ -28,6 +31,8 @@ import {
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BmkgInfoDialog } from "@/components/bmkg-info-dialog";
+import { ComparisonCard } from "@/components/comparison-card";
+import { ComparisonSheet } from "@/components/comparison-sheet";
 import { EmergencyAlertBanner } from "@/components/emergency-alert-banner";
 import { EmergencyAlertDialog } from "@/components/emergency-alert-dialog";
 import { EmergencyAlertSheet } from "@/components/emergency-alert-sheet";
@@ -50,6 +55,12 @@ import type {
   Village,
   WeatherWarning,
 } from "@/lib/types";
+import {
+  setComparisonDisplayMode,
+  useComparisonDisplayMode,
+} from "@/lib/comparison-preferences";
+import { getOpenMeteoForecast, type OpenMeteoForecast } from "@/lib/open-meteo";
+import { buildComparisonMap } from "@/lib/weather-comparison";
 import { buildRecommendations } from "@/lib/recommendations";
 import { buildSummary } from "@/lib/summary";
 import { getEarthquakes, getForecast, getWarningsForLocation, isAdm4 } from "@/lib/bmkg";
@@ -78,6 +89,7 @@ import {
   useMinuteClock,
   zoneLabel,
 } from "@/lib/bmkg-time";
+import { formatBmkgLocalDatetime } from "@/lib/local-datetime";
 import { getSkyScene, themeGradient } from "@/lib/weather-theme";
 import { cn } from "@/lib/utils";
 import {
@@ -96,13 +108,16 @@ function formatHour(localDatetime: string) {
   return localDatetime.slice(11, 16);
 }
 
-function formatDayTime(localDatetime: string) {
-  const date = new Date(localDatetime.replace(" ", "T"));
-  return new Intl.DateTimeFormat("id-ID", {
-    weekday: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
+function formatDayTime(localDatetime: string, timeZone = "Asia/Jakarta") {
+  return formatBmkgLocalDatetime(
+    localDatetime,
+    {
+      weekday: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    },
+    timeZone,
+  );
 }
 
 function readStoredAdm4() {
@@ -145,9 +160,14 @@ export function WeatherApp() {
   const nowMs = useMinuteClock();
   const alertPrefs = useAlertPreferences();
   const notificationStatus = useNotificationStatus();
+  const comparisonMode = useComparisonDisplayMode();
   const [pickedAdm4, setPickedAdm4] = useState<string | null>(null);
   const adm4 = pickedAdm4 ?? storedAdm4;
   const [forecast, setForecast] = useState<ForecastResponse | null>(null);
+  const [externalForecast, setExternalForecast] = useState<OpenMeteoForecast | null>(null);
+  const [externalLoading, setExternalLoading] = useState(false);
+  const [externalError, setExternalError] = useState<string | null>(null);
+  const [externalReloadKey, setExternalReloadKey] = useState(0);
   const [warnings, setWarnings] = useState<WeatherWarning[]>([]);
   const [warningsUpdatedAt, setWarningsUpdatedAt] = useState<string | null>(null);
   const [quakes, setQuakes] = useState<EarthquakesResponse | null>(null);
@@ -158,6 +178,7 @@ export function WeatherApp() {
   const [locationNote, setLocationNote] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
+  const [comparisonSheetOpen, setComparisonSheetOpen] = useState(false);
   const [alertSheetOpen, setAlertSheetOpen] = useState(false);
   const [detailAlert, setDetailAlert] = useState<EmergencyAlert | null>(null);
   const [simulatedAlert, setSimulatedAlert] = useState<EmergencyAlert | null>(null);
@@ -294,6 +315,38 @@ export function WeatherApp() {
   const locProvinsi = forecast?.location.provinsi ?? "";
   const locLat = forecast?.location.lat ?? 0;
   const locLon = forecast?.location.lon ?? 0;
+  const locTimezone = forecast?.location.timezone ?? "Asia/Jakarta";
+
+  useEffect(() => {
+    if (!locAdm4 || (locLat === 0 && locLon === 0)) return;
+    let cancelled = false;
+    async function loadExternal() {
+      setExternalForecast(null);
+      setExternalError(null);
+      setExternalLoading(true);
+      try {
+        const data = await getOpenMeteoForecast(locLat, locLon, locTimezone, {
+          forceRefresh: externalReloadKey > 0,
+        });
+        if (!cancelled) {
+          setExternalForecast(data);
+        }
+      } catch {
+        if (!cancelled) {
+          setExternalForecast(null);
+          setExternalError("Data pembanding Open-Meteo belum bisa diambil.");
+        }
+      } finally {
+        if (!cancelled) {
+          setExternalLoading(false);
+        }
+      }
+    }
+    void loadExternal();
+    return () => {
+      cancelled = true;
+    };
+  }, [locAdm4, locLat, locLon, locTimezone, externalReloadKey]);
 
   useEffect(() => {
     if (!locAdm4) return;
@@ -463,9 +516,22 @@ export function WeatherApp() {
     meta.content = color;
   }, [skyScene.colors.from]);
 
-  const daySlots = selectedDay?.slots ?? forecast?.slots ?? [];
+  const daySlots = useMemo(
+    () => selectedDay?.slots ?? forecast?.slots ?? [],
+    [selectedDay?.slots, forecast?.slots],
+  );
+  const comparisonMap = useMemo(
+    () => buildComparisonMap(forecast?.slots ?? [], externalForecast),
+    [forecast?.slots, externalForecast],
+  );
+  const activeComparison = active ? comparisonMap.get(active.datetime) ?? null : null;
+  const hasTimelineDisagreement = useMemo(
+    () => daySlots.some((slot) => comparisonMap.get(slot.datetime)?.level === "disagree"),
+    [daySlots, comparisonMap],
+  );
   const summary = forecast && active ? buildSummary(forecast.slots, active) : "";
-  const recommendations = forecast && active ? buildRecommendations(active, forecast.slots) : [];
+  const recommendations =
+    forecast && active ? buildRecommendations(active, forecast.slots, comparisonMap) : [];
   const rangeSlots = selectedDay?.slots ?? forecast?.days[0]?.slots ?? [];
   const rangeTemps = rangeSlots.map((slot) => slot.temperature);
   const weekTemps = forecast?.slots.map((slot) => slot.temperature) ?? [];
@@ -559,12 +625,26 @@ export function WeatherApp() {
       if (nextQuakes) {
         setQuakes(nextQuakes);
       }
-      const nextWarnings = await getWarningsForLocation(nextForecast.location, {
-        forceRefresh: true,
-      }).catch(() => null);
+      const [nextWarnings, nextExternal] = await Promise.all([
+        getWarningsForLocation(nextForecast.location, {
+          forceRefresh: true,
+        }).catch(() => null),
+        nextForecast.location.lat !== 0 || nextForecast.location.lon !== 0
+          ? getOpenMeteoForecast(
+              nextForecast.location.lat,
+              nextForecast.location.lon,
+              nextForecast.location.timezone,
+              { forceRefresh: true },
+            ).catch(() => null)
+          : Promise.resolve(null),
+      ]);
       if (nextWarnings) {
         setWarnings(nextWarnings.warnings);
         setWarningsUpdatedAt(nextWarnings.updatedAt);
+      }
+      if (nextExternal) {
+        setExternalForecast(nextExternal);
+        setExternalError(null);
       }
       const checkedAt = Date.now();
       setLastAlertCheckAt(checkedAt);
@@ -761,40 +841,88 @@ export function WeatherApp() {
                   </div>
                   <p className="mt-3 text-2xl font-medium">{active.weatherDesc}</p>
                   <p className="mt-2 max-w-xl text-base text-white/80">{summary}</p>
+                  {activeComparison ? (
+                    <p className="mt-1.5 text-sm text-white/80 tabular-nums">
+                      Terasa {Math.round(activeComparison.external.apparentTemperature)}°
+                      {activeComparison.external.precipitationProbability !== null
+                        ? ` · Peluang hujan ${activeComparison.external.precipitationProbability}%`
+                        : ""}
+                      {activeComparison.external.uvIndex !== null &&
+                      activeComparison.external.uvIndex >= 1 &&
+                      Number(active.localDatetime.slice(11, 13)) >= 6 &&
+                      Number(active.localDatetime.slice(11, 13)) < 18
+                        ? ` · Indeks UV ${Math.round(activeComparison.external.uvIndex)}`
+                        : ""}
+                    </p>
+                  ) : null}
                   <p className="mt-2 text-sm text-white/65">
-                    Prakiraan BMKG untuk {formatDayTime(active.localDatetime)}. Bukan pengamatan stasiun.
+                    Prakiraan BMKG untuk {formatDayTime(active.localDatetime, forecast.location.timezone)}. Bukan pengamatan stasiun.
                   </p>
-                  <button
-                    type="button"
-                    onClick={openBmkgInfo}
-                    className="mt-3 inline-flex max-w-full items-center gap-2 rounded-2xl border border-white/15 bg-white/10 px-3.5 py-2 text-left text-xs leading-snug text-white/85 backdrop-blur transition hover:bg-white/20 sm:rounded-full sm:py-1.5"
-                  >
-                    {forecast.analysisDate ? (
-                      <>
-                        <Clock3 className="size-3.5 shrink-0 text-white/75" aria-hidden />
-                        <span className="min-w-0">
-                          Diperbarui BMKG{" "}
-                          <strong className="font-medium text-white">
-                            {formatBmkgDateTime(forecast.analysisDate, forecast.location.timezone)}{" "}
-                            {zoneLabel(forecast.location.timezone)}
-                          </strong>
-                          {analysisRelative ? ` (${analysisRelative})` : ""}
-                          <span aria-hidden className="mx-1.5 text-white/50">
-                            ·
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={openBmkgInfo}
+                      className="inline-flex max-w-full items-center gap-2 rounded-2xl border border-white/15 bg-white/10 px-3.5 py-2 text-left text-xs leading-snug text-white/85 backdrop-blur transition hover:bg-white/20 sm:rounded-full sm:py-1.5"
+                    >
+                      {forecast.analysisDate ? (
+                        <>
+                          <Clock3 className="size-3.5 shrink-0 text-white/75" aria-hidden />
+                          <span className="min-w-0">
+                            Diperbarui BMKG{" "}
+                            <strong className="font-medium text-white">
+                              {formatBmkgDateTime(forecast.analysisDate, forecast.location.timezone)}{" "}
+                              {zoneLabel(forecast.location.timezone)}
+                            </strong>
+                            {analysisRelative ? ` (${analysisRelative})` : ""}
+                            <span aria-hidden className="mx-1.5 text-white/50">
+                              ·
+                            </span>
+                            <span className="inline-flex items-center gap-1 font-medium text-white">
+                              Info
+                              <Info className="size-3.5 shrink-0" aria-hidden />
+                            </span>
                           </span>
-                          <span className="inline-flex items-center gap-1 font-medium text-white">
-                            Info
-                            <Info className="size-3.5 shrink-0" aria-hidden />
-                          </span>
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <Info className="size-3.5 shrink-0 text-white/75" aria-hidden />
-                        <span>Data Terbuka BMKG · Info pembaruan</span>
-                      </>
-                    )}
-                  </button>
+                        </>
+                      ) : (
+                        <>
+                          <Info className="size-3.5 shrink-0 text-white/75" aria-hidden />
+                          <span>Data Terbuka BMKG · Info pembaruan</span>
+                        </>
+                      )}
+                    </button>
+
+                    {activeComparison ? (
+                      <button
+                        type="button"
+                        onClick={() => setComparisonSheetOpen(true)}
+                        className={cn(
+                          "inline-flex max-w-full items-center gap-1.5 rounded-2xl border px-3.5 py-2 text-left text-xs leading-snug backdrop-blur transition sm:rounded-full sm:py-1.5",
+                          activeComparison.level === "disagree"
+                            ? "border-amber-300/45 bg-amber-400/20 text-amber-50 hover:bg-amber-400/30"
+                            : activeComparison.level === "slight_diff"
+                              ? "border-sky-200/35 bg-sky-300/15 text-white hover:bg-sky-300/25"
+                              : "border-emerald-300/30 bg-emerald-400/15 text-emerald-50 hover:bg-emerald-400/25",
+                        )}
+                      >
+                        {activeComparison.level === "disagree" ? (
+                          <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
+                        ) : activeComparison.level === "slight_diff" ? (
+                          <Scale className="size-3.5 shrink-0" aria-hidden />
+                        ) : (
+                          <CheckCircle2 className="size-3.5 shrink-0" aria-hidden />
+                        )}
+                        <span className="font-medium">{activeComparison.pillLabel}</span>
+                        {comparisonMode === "compact" ? (
+                          <>
+                            <span aria-hidden className="text-white/50">
+                              ·
+                            </span>
+                            <span className="underline underline-offset-2">Bandingkan</span>
+                          </>
+                        ) : null}
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
                 <div className="rounded-3xl bg-white/10 px-4 py-3 text-sm backdrop-blur">
                   <p>Tertinggi {Math.round(Math.max(...rangeTemps))}°</p>
@@ -803,8 +931,16 @@ export function WeatherApp() {
               </section>
 
               <section className="mt-8">
-                <div className="mb-3 flex items-center justify-between">
-                  <h2 className="text-sm font-medium tracking-wide text-white/75">PRAKIRAAN 3 JAM</h2>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <h2 className="text-sm font-medium tracking-wide text-white/75">PRAKIRAAN 3 JAM</h2>
+                    {comparisonMode === "inline" && hasTimelineDisagreement ? (
+                      <span className="inline-flex items-center gap-1.5 text-[11px] text-white/70">
+                        <span className="size-1.5 rounded-full bg-amber-300" aria-hidden />
+                        berbeda dengan Open-Meteo
+                      </span>
+                    ) : null}
+                  </div>
                   {selectedDay ? (
                     <button
                       type="button"
@@ -825,6 +961,10 @@ export function WeatherApp() {
                   {daySlots.map((slot) => {
                     const isActive = slot.datetime === active.datetime;
                     const isCurrent = slot.datetime === forecast.current.datetime;
+                    const slotComp =
+                      comparisonMode === "inline" ? comparisonMap.get(slot.datetime) : undefined;
+                    const slotProb = slotComp?.external.precipitationProbability ?? null;
+                    const showInlineRow = comparisonMode === "inline" && comparisonMap.size > 0;
                     return (
                       <button
                         key={slot.datetime}
@@ -846,6 +986,36 @@ export function WeatherApp() {
                         <span className={cn("mt-1 text-[11px]", isActive ? "text-slate-500" : "text-white/65")}>
                           {Math.round(slot.windSpeed)} km/j
                         </span>
+                        {showInlineRow ? (
+                          <span
+                            className={cn(
+                              "mt-1 inline-flex h-4 items-center gap-1 text-[10px] font-medium tabular-nums",
+                              isActive ? "text-slate-600" : "text-white/75",
+                            )}
+                          >
+                            {slotComp?.level === "disagree" ? (
+                              <>
+                                <span
+                                  className={cn(
+                                    "size-1.5 rounded-full",
+                                    isActive ? "bg-amber-500" : "bg-amber-300",
+                                  )}
+                                  aria-hidden
+                                />
+                                <span>
+                                  {slotProb !== null && slotProb >= 20 ? `${slotProb}%` : "Beda"}
+                                </span>
+                              </>
+                            ) : slotProb !== null && slotProb >= 30 ? (
+                              <>
+                                <Droplets className="size-2.5" aria-hidden />
+                                <span>{slotProb}%</span>
+                              </>
+                            ) : (
+                              <span aria-hidden>&nbsp;</span>
+                            )}
+                          </span>
+                        ) : null}
                       </button>
                     );
                   })}
@@ -856,10 +1026,28 @@ export function WeatherApp() {
                 items={recommendations}
                 context={
                   active.datetime === forecast.current.datetime
-                    ? "Untuk slot terdekat · dari BMKG"
-                    : `Untuk pukul ${formatHour(active.localDatetime)} · dari BMKG`
+                    ? activeComparison
+                      ? "Untuk slot terdekat · BMKG + Open-Meteo"
+                      : "Untuk slot terdekat · dari BMKG"
+                    : activeComparison
+                      ? `Untuk pukul ${formatHour(active.localDatetime)} · BMKG + Open-Meteo`
+                      : `Untuk pukul ${formatHour(active.localDatetime)} · dari BMKG`
+                }
+                onOpenComparison={
+                  activeComparison ? () => setComparisonSheetOpen(true) : undefined
                 }
               />
+
+              {comparisonMode === "inline" ? (
+                <ComparisonCard
+                  comparison={activeComparison}
+                  loading={externalLoading}
+                  error={externalError}
+                  onRetry={() => setExternalReloadKey((value) => value + 1)}
+                  onOpenSheet={() => setComparisonSheetOpen(true)}
+                  onSwitchCompact={() => setComparisonDisplayMode("compact")}
+                />
+              ) : null}
 
               <section className="mt-6 rounded-3xl bg-white/10 p-4 backdrop-blur">
                 <h2 className="text-sm font-medium tracking-wide text-white/75">3 HARI KE DEPAN</h2>
@@ -1022,11 +1210,22 @@ export function WeatherApp() {
 
         <footer className="mt-8 text-sm text-white/70">
           <p>
-            Sumber:{" "}
+            Sumber utama:{" "}
             <a className="underline underline-offset-4" href="https://www.bmkg.go.id/data/prakiraan-cuaca" target="_blank" rel="noreferrer">
               BMKG
             </a>
-            . Prakiraan kelurahan, peringatan dini, dan gempa berasal dari Data Terbuka BMKG.
+            . Pembanding global:{" "}
+            <a className="underline underline-offset-4" href="https://open-meteo.com/" target="_blank" rel="noreferrer">
+              Open-Meteo
+            </a>{" "}
+            (CC BY 4.0).{" "}
+            <button
+              type="button"
+              onClick={() => setComparisonSheetOpen(true)}
+              className="underline underline-offset-4 transition hover:text-white"
+            >
+              Pembanding prakiraan
+            </button>
           </p>
           {forecast?.analysisDate ? (
             <p className="mt-1">
@@ -1068,6 +1267,24 @@ export function WeatherApp() {
 
       <PwaInstallSheet />
 
+      <ComparisonSheet
+        open={comparisonSheetOpen}
+        onOpenChange={setComparisonSheetOpen}
+        forecast={forecast}
+        activeSlot={active}
+        externalForecast={externalForecast}
+        comparisonMap={comparisonMap}
+        loading={externalLoading}
+        error={externalError}
+        mode={comparisonMode}
+        onChangeMode={setComparisonDisplayMode}
+        onSelectSlot={(day, slot) => {
+          setSelectedDay(day);
+          setSelected(slot);
+        }}
+        onRetry={() => setExternalReloadKey((value) => value + 1)}
+      />
+
       <EmergencyAlertSheet
         open={alertSheetOpen}
         onOpenChange={setAlertSheetOpen}
@@ -1097,6 +1314,9 @@ export function WeatherApp() {
         open={infoOpen}
         onOpenChange={setInfoOpen}
         forecast={forecast}
+        externalForecast={externalForecast}
+        comparisonMode={comparisonMode}
+        onChangeComparisonMode={setComparisonDisplayMode}
         warningsCount={warnings.length}
         warningsUpdatedAt={warningsUpdatedAt}
         latestEarthquake={quakes?.latest ?? null}

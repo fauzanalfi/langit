@@ -1,6 +1,6 @@
 "use client";
 
-import { Clock3, ExternalLink, RefreshCw, X } from "lucide-react";
+import { Clock3, ExternalLink, LayoutPanelTop, PanelBottomOpen, RefreshCw, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,6 +18,8 @@ import {
   getForecastCycleHours,
   zoneLabel,
 } from "@/lib/bmkg-time";
+import type { ComparisonDisplayMode } from "@/lib/comparison-preferences";
+import type { OpenMeteoForecast } from "@/lib/open-meteo";
 import type { Earthquake, ForecastResponse } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -25,6 +27,9 @@ type BmkgInfoDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   forecast: ForecastResponse | null;
+  externalForecast: OpenMeteoForecast | null;
+  comparisonMode: ComparisonDisplayMode;
+  onChangeComparisonMode: (mode: ComparisonDisplayMode) => void;
   warningsCount: number;
   warningsUpdatedAt: string | null;
   latestEarthquake: Earthquake | null;
@@ -35,15 +40,19 @@ type BmkgInfoDialogProps = {
 };
 
 const DOC_LINKS = [
-  { label: "Prakiraan Cuaca", href: "https://www.bmkg.go.id/data/prakiraan-cuaca" },
-  { label: "Peringatan Dini", href: "https://www.bmkg.go.id/data/cap" },
-  { label: "Gempa Bumi", href: "https://www.bmkg.go.id/data/gempabumi" },
+  { label: "Prakiraan Cuaca BMKG", href: "https://www.bmkg.go.id/data/prakiraan-cuaca" },
+  { label: "Peringatan Dini (CAP)", href: "https://www.bmkg.go.id/data/cap" },
+  { label: "Gempa Bumi BMKG", href: "https://www.bmkg.go.id/data/gempabumi" },
+  { label: "Open-Meteo (CC BY 4.0)", href: "https://open-meteo.com/" },
 ];
 
 export function BmkgInfoDialog({
   open,
   onOpenChange,
   forecast,
+  externalForecast,
+  comparisonMode,
+  onChangeComparisonMode,
   warningsCount,
   warningsUpdatedAt,
   latestEarthquake,
@@ -61,6 +70,13 @@ export function BmkgInfoDialog({
     : "Belum tersedia";
   const forecastAge = forecast?.analysisDate
     ? formatRelativeTime(forecast.analysisDate, nowMs)
+    : null;
+
+  const externalUpdatedText = externalForecast?.fetchedAt
+    ? `${formatClockTime(externalForecast.fetchedAt, timeZone)} ${zone}`
+    : "Belum dimuat";
+  const externalAge = externalForecast?.fetchedAt
+    ? formatRelativeTime(externalForecast.fetchedAt, nowMs)
     : null;
 
   const warningsUpdatedText = warningsUpdatedAt
@@ -96,9 +112,9 @@ export function BmkgInfoDialog({
         </DialogClose>
 
         <DialogHeader className="pr-8">
-          <DialogTitle>Info Pembaruan Data BMKG</DialogTitle>
+          <DialogTitle>Info &amp; Sumber Data Cuaca</DialogTitle>
           <DialogDescription>
-            Waktu pembaruan terakhir dari BMKG untuk data yang sedang tampil serta jadwal
+            Waktu pembaruan terakhir dari BMKG dan pembanding global Open-Meteo beserta jadwal
             pemutakhiran resminya.
           </DialogDescription>
         </DialogHeader>
@@ -106,12 +122,12 @@ export function BmkgInfoDialog({
         <section className="space-y-3">
           <div className="flex items-center gap-1.5 text-xs font-medium tracking-wide text-muted-foreground">
             <Clock3 className="size-3.5" aria-hidden />
-            <h2>TERAKHIR DIPERBARUI OLEH BMKG</h2>
+            <h2>STATUS PEMBARUAN DATA</h2>
           </div>
 
           <div className="divide-y divide-border rounded-2xl border bg-muted/40 px-4 py-1">
             <StatusRow
-              title="Prakiraan Cuaca"
+              title="Prakiraan Cuaca (BMKG)"
               badge="2× sehari"
               timestamp={forecastUpdatedText}
               age={forecastAge}
@@ -119,6 +135,17 @@ export function BmkgInfoDialog({
                 forecast
                   ? `${forecast.location.desa} · ${forecast.days.length} hari (${forecast.slots.length} slot per 3 jam)`
                   : "Belum tersedia"
+              }
+            />
+            <StatusRow
+              title="Pembanding Global (Open-Meteo)"
+              badge="Per jam"
+              timestamp={externalUpdatedText}
+              age={externalAge}
+              meta={
+                externalForecast
+                  ? `${externalForecast.source.modelsLabel} · ${externalForecast.hourly.length} jam (diambil untuk koordinat lokasi ini)`
+                  : "Opsional — berjalan otomatis saat lokasi termuat"
               }
             />
             <StatusRow
@@ -176,22 +203,88 @@ export function BmkgInfoDialog({
 
         <section className="space-y-2.5 border-t pt-4">
           <h2 className="text-xs font-medium tracking-wide text-muted-foreground">
-            JADWAL PEMUTAKHIRAN DATA TERBUKA BMKG
+            TAMPILAN PEMBANDING
+          </h2>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <button
+              type="button"
+              aria-pressed={comparisonMode === "inline"}
+              onClick={() => onChangeComparisonMode("inline")}
+              className={cn(
+                "flex items-start gap-2.5 rounded-2xl border p-3 text-left transition",
+                comparisonMode === "inline"
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "bg-background text-foreground hover:bg-muted",
+              )}
+            >
+              <LayoutPanelTop className="mt-0.5 size-4 shrink-0" aria-hidden />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold">Pola A · Lengkap</p>
+                <p
+                  className={cn(
+                    "mt-0.5 text-[11px] leading-snug",
+                    comparisonMode === "inline"
+                      ? "text-primary-foreground/80"
+                      : "text-muted-foreground",
+                  )}
+                >
+                  Kartu pembanding &amp; tanda di linimasa (default).
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={comparisonMode === "compact"}
+              onClick={() => onChangeComparisonMode("compact")}
+              className={cn(
+                "flex items-start gap-2.5 rounded-2xl border p-3 text-left transition",
+                comparisonMode === "compact"
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "bg-background text-foreground hover:bg-muted",
+              )}
+            >
+              <PanelBottomOpen className="mt-0.5 size-4 shrink-0" aria-hidden />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold">Pola B · Ringkas</p>
+                <p
+                  className={cn(
+                    "mt-0.5 text-[11px] leading-snug",
+                    comparisonMode === "compact"
+                      ? "text-primary-foreground/80"
+                      : "text-muted-foreground",
+                  )}
+                >
+                  Buka perbandingan dari pill &amp; saran harian.
+                </p>
+              </div>
+            </button>
+          </div>
+        </section>
+
+        <section className="space-y-2.5 border-t pt-4">
+          <h2 className="text-xs font-medium tracking-wide text-muted-foreground">
+            JADWAL PEMUTAKHIRAN &amp; PENJELASAN SUMBER
           </h2>
 
           <div className="space-y-2.5">
             <ScheduleItem
-              title="Prakiraan Cuaca Kelurahan/Desa"
+              title="Prakiraan Cuaca Kelurahan/Desa (BMKG)"
               frequency="2 kali sehari"
               description={`Siklus analisis pagi & malam sekitar ${morning} & ${evening} ${zone} (00:00 & 12:00 UTC). Berisi prakiraan 3 hari ke depan per interval 3 jam — bukan pengukuran sensor stasiun real-time. Cache server BMKG 1 jam (max-age=3600, CDN 60 detik).`}
             />
             <ScheduleItem
-              title="Peringatan Dini Cuaca / Nowcast"
-              frequency="Setiap saat"
-              description="Diperbarui event-driven segera saat BMKG menerbitkan atau mengubah peringatan cuaca ekstrem di tingkat kecamatan. Cache server BMKG 2 menit (max-age=120); Langit memeriksa ulang otomatis tiap 2 menit selama aplikasi terbuka."
+              title="Pembanding Model Global (Open-Meteo)"
+              frequency="Per jam"
+              description="Menggabungkan model terbuka internasional (ECMWF IFS, DWD ICON, NOAA GFS) termasuk suhu terasa, peluang hujan ensemble (%), curah hujan (mm), hembusan angin, dan indeks UV. Data berlisensi CC BY 4.0 dan di-cache 10 menit di aplikasi. Perbedaan dengan BMKG wajar terjadi karena skala grid lokal vs global, hujan konvektif tropis, dan jadwal rilis model yang berbeda."
             />
             <ScheduleItem
-              title="Gempa Bumi"
+              title="Peringatan Dini Cuaca / Nowcast (BMKG)"
+              frequency="Setiap saat"
+              description="Diperbarui event-driven segera saat BMKG menerbitkan atau mengubah peringatan cuaca ekstrem di tingkat kecamatan. Selalu menjadi prioritas utama di atas prakiraan model mana pun. Langit memeriksa ulang otomatis tiap 2 menit selama aplikasi terbuka."
+            />
+            <ScheduleItem
+              title="Gempa Bumi (BMKG)"
               frequency="Setiap saat"
               description="Diperbarui otomatis setiap ada kejadian gempa terbaru, M 5,0+, atau gempa dirasakan yang dirilis BMKG. Cache server BMKG 2 menit (max-age=120); Langit memeriksa ulang otomatis tiap 2 menit selama aplikasi terbuka."
             />
@@ -205,8 +298,8 @@ export function BmkgInfoDialog({
 
         <footer className="space-y-2 border-t pt-3 text-xs text-muted-foreground">
           <p>
-            Seluruh data berasal dari Data Terbuka BMKG (batas akses publik 60 permintaan/menit per
-            IP).
+            Sumber utama berasal dari Data Terbuka BMKG (batas akses publik 60 permintaan/menit per
+            IP). Data pembanding berasal dari Open-Meteo (CC BY 4.0, non-komersial).
           </p>
           <div className="flex flex-wrap gap-x-4 gap-y-1.5">
             {DOC_LINKS.map((link) => (

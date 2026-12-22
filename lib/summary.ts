@@ -1,3 +1,4 @@
+import { formatBmkgLocalDatetime } from "@/lib/local-datetime";
 import type { ForecastSlot } from "@/lib/types";
 
 function whenLabel(slot: ForecastSlot, current: ForecastSlot) {
@@ -5,9 +6,7 @@ function whenLabel(slot: ForecastSlot, current: ForecastSlot) {
   if (slot.localDatetime.slice(0, 10) === current.localDatetime.slice(0, 10)) {
     return `pukul ${hour}`;
   }
-  const day = new Intl.DateTimeFormat("id-ID", { weekday: "long" }).format(
-    new Date(slot.localDatetime.replace(" ", "T")),
-  );
+  const day = formatBmkgLocalDatetime(slot.localDatetime, { weekday: "long" });
   return `${day} pukul ${hour}`;
 }
 
