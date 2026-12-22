@@ -1,0 +1,281 @@
+"use client";
+
+import { Clock3, ExternalLink, RefreshCw, X } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  formatBmkgDateTime,
+  formatClockTime,
+  formatRelativeTime,
+  getForecastCycleHours,
+  zoneLabel,
+} from "@/lib/bmkg-time";
+import type { Earthquake, ForecastResponse } from "@/lib/types";
+import { cn } from "@/lib/utils";
+
+type BmkgInfoDialogProps = {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  forecast: ForecastResponse | null;
+  warningsCount: number;
+  warningsUpdatedAt: string | null;
+  latestEarthquake: Earthquake | null;
+  nowMs: number | null;
+  refreshing: boolean;
+  refreshError: string | null;
+  onRefresh: () => void;
+};
+
+const DOC_LINKS = [
+  { label: "Prakiraan Cuaca", href: "https://www.bmkg.go.id/data/prakiraan-cuaca" },
+  { label: "Peringatan Dini", href: "https://www.bmkg.go.id/data/cap" },
+  { label: "Gempa Bumi", href: "https://www.bmkg.go.id/data/gempabumi" },
+];
+
+export function BmkgInfoDialog({
+  open,
+  onOpenChange,
+  forecast,
+  warningsCount,
+  warningsUpdatedAt,
+  latestEarthquake,
+  nowMs,
+  refreshing,
+  refreshError,
+  onRefresh,
+}: BmkgInfoDialogProps) {
+  const timeZone = forecast?.location.timezone ?? "Asia/Jakarta";
+  const zone = zoneLabel(timeZone);
+  const { morning, evening } = getForecastCycleHours(timeZone);
+
+  const forecastUpdatedText = forecast?.analysisDate
+    ? `${formatBmkgDateTime(forecast.analysisDate, timeZone)} ${zone}`
+    : "Belum tersedia";
+  const forecastAge = forecast?.analysisDate
+    ? formatRelativeTime(forecast.analysisDate, nowMs)
+    : null;
+
+  const warningsUpdatedText = warningsUpdatedAt
+    ? `${formatBmkgDateTime(warningsUpdatedAt, timeZone)} ${zone}`
+    : "Belum tersedia";
+  const warningsAge = warningsUpdatedAt ? formatRelativeTime(warningsUpdatedAt, nowMs) : null;
+
+  const quakeTimestamp = latestEarthquake?.datetime || null;
+  const quakeUpdatedText = quakeTimestamp
+    ? `${formatBmkgDateTime(quakeTimestamp, timeZone)} ${zone}`
+    : latestEarthquake
+      ? `${latestEarthquake.dateLabel}, ${latestEarthquake.timeLabel}`
+      : "Belum tersedia";
+  const quakeAge = quakeTimestamp ? formatRelativeTime(quakeTimestamp, nowMs) : null;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        showCloseButton={false}
+        className="max-h-[85dvh] overflow-y-auto rounded-3xl p-5 shadow-2xl sm:max-w-lg"
+      >
+        <DialogClose
+          render={
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="absolute top-4 right-4 rounded-full"
+            />
+          }
+        >
+          <X />
+          <span className="sr-only">Tutup</span>
+        </DialogClose>
+
+        <DialogHeader className="pr-8">
+          <DialogTitle>Info Pembaruan Data BMKG</DialogTitle>
+          <DialogDescription>
+            Waktu pembaruan terakhir dari BMKG untuk data yang sedang tampil serta jadwal
+            pemutakhiran resminya.
+          </DialogDescription>
+        </DialogHeader>
+
+        <section className="space-y-3">
+          <div className="flex items-center gap-1.5 text-xs font-medium tracking-wide text-muted-foreground">
+            <Clock3 className="size-3.5" aria-hidden />
+            <h2>TERAKHIR DIPERBARUI OLEH BMKG</h2>
+          </div>
+
+          <div className="divide-y divide-border rounded-2xl border bg-muted/40 px-4 py-1">
+            <StatusRow
+              title="Prakiraan Cuaca"
+              badge="2× sehari"
+              timestamp={forecastUpdatedText}
+              age={forecastAge}
+              meta={
+                forecast
+                  ? `${forecast.location.desa} · ${forecast.days.length} hari (${forecast.slots.length} slot per 3 jam)`
+                  : "Belum tersedia"
+              }
+            />
+            <StatusRow
+              title="Peringatan Dini Cuaca (Nowcast)"
+              badge="Setiap saat"
+              timestamp={warningsUpdatedText}
+              age={warningsAge}
+              meta={
+                warningsCount > 0
+                  ? `${warningsCount} peringatan aktif untuk lokasi ini`
+                  : "Tidak ada peringatan aktif untuk lokasi ini"
+              }
+            />
+            <StatusRow
+              title="Gempa Bumi Terbaru"
+              badge="Setiap saat"
+              timestamp={quakeUpdatedText}
+              age={quakeAge}
+              meta={
+                latestEarthquake
+                  ? `M ${latestEarthquake.magnitude} · ${latestEarthquake.region}`
+                  : "Belum tersedia"
+              }
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-muted-foreground">
+              {forecast?.fetchedAt
+                ? `Terakhir dicek aplikasi pukul ${formatClockTime(forecast.fetchedAt, timeZone)} ${zone}`
+                : "Belum dicek dari aplikasi"}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="rounded-full"
+              onClick={onRefresh}
+              disabled={refreshing}
+            >
+              <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
+              {refreshing ? "Memeriksa..." : "Cek ulang"}
+            </Button>
+          </div>
+
+          {refreshError ? (
+            <p
+              role="alert"
+              className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+            >
+              {refreshError}
+            </p>
+          ) : null}
+        </section>
+
+        <section className="space-y-2.5 border-t pt-4">
+          <h2 className="text-xs font-medium tracking-wide text-muted-foreground">
+            JADWAL PEMUTAKHIRAN DATA TERBUKA BMKG
+          </h2>
+
+          <div className="space-y-2.5">
+            <ScheduleItem
+              title="Prakiraan Cuaca Kelurahan/Desa"
+              frequency="2 kali sehari"
+              description={`Siklus analisis pagi & malam sekitar ${morning} & ${evening} ${zone} (00:00 & 12:00 UTC). Berisi prakiraan 3 hari ke depan per interval 3 jam — bukan pengukuran sensor stasiun real-time. Cache server BMKG 1 jam (max-age=3600, CDN 60 detik).`}
+            />
+            <ScheduleItem
+              title="Peringatan Dini Cuaca / Nowcast"
+              frequency="Setiap saat"
+              description="Diperbarui event-driven segera saat BMKG menerbitkan atau mengubah peringatan cuaca ekstrem di tingkat kecamatan. Cache server BMKG 2 menit (max-age=120)."
+            />
+            <ScheduleItem
+              title="Gempa Bumi"
+              frequency="Setiap saat"
+              description="Diperbarui otomatis setiap ada kejadian gempa terbaru atau gempa dirasakan yang dirilis BMKG. Cache server BMKG 2 menit (max-age=120)."
+            />
+          </div>
+
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Data BMKG lain sebagai referensi: Cuaca Maritim diperbarui 2 kali sehari, sedangkan
+            Kualitas Udara (PM2.5) diperbarui setiap jam.
+          </p>
+        </section>
+
+        <footer className="space-y-2 border-t pt-3 text-xs text-muted-foreground">
+          <p>
+            Seluruh data berasal dari Data Terbuka BMKG (batas akses publik 60 permintaan/menit per
+            IP).
+          </p>
+          <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+            {DOC_LINKS.map((link) => (
+              <a
+                key={link.href}
+                href={link.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 underline underline-offset-4 transition hover:text-foreground"
+              >
+                {link.label}
+                <ExternalLink className="size-3" aria-hidden />
+              </a>
+            ))}
+          </div>
+        </footer>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function StatusRow({
+  title,
+  badge,
+  timestamp,
+  age,
+  meta,
+}: {
+  title: string;
+  badge: string;
+  timestamp: string;
+  age: string | null;
+  meta: string;
+}) {
+  return (
+    <div className="py-3">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-medium text-foreground">{title}</p>
+        <Badge variant="secondary" className="shrink-0 text-[11px] font-normal">
+          {badge}
+        </Badge>
+      </div>
+      <p className="mt-1 text-sm text-foreground">
+        {timestamp}
+        {age ? <span className="text-muted-foreground"> · {age}</span> : null}
+      </p>
+      <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{meta}</p>
+    </div>
+  );
+}
+
+function ScheduleItem({
+  title,
+  frequency,
+  description,
+}: {
+  title: string;
+  frequency: string;
+  description: string;
+}) {
+  return (
+    <div className="rounded-2xl border bg-background p-3">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-medium text-foreground">{title}</p>
+        <Badge variant="outline" className="shrink-0 text-[11px] font-normal">
+          {frequency}
+        </Badge>
+      </div>
+      <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{description}</p>
+    </div>
+  );
+}

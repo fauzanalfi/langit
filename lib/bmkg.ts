@@ -5,6 +5,7 @@ import type {
   ForecastResponse,
   ForecastSlot,
   Village,
+  WarningsResponse,
   WeatherWarning,
 } from "@/lib/types";
 
@@ -100,8 +101,8 @@ export function isAdm4(value: string) {
   return ADM4_PATTERN.test(value);
 }
 
-async function fetchText(url: string) {
-  const response = await fetch(url);
+async function fetchText(url: string, forceRefresh = false) {
+  const response = await fetch(url, forceRefresh ? { cache: "no-cache" } : undefined);
   if (!response.ok) {
     throw new Error(`BMKG ${response.status}`);
   }
@@ -170,12 +171,12 @@ export async function getForecast(
     FORECAST_TTL_MS,
     async () => {
       const payload = JSON.parse(
-        await fetchText(`${BMKG_FORECAST}/${encodeURIComponent(adm4)}`),
+        await fetchText(`${BMKG_FORECAST}/${encodeURIComponent(adm4)}`, options?.forceRefresh),
       ) as BmkgForecast;
       const location = payload.lokasi;
       const groups = payload.data?.[0]?.cuaca ?? [];
-      const slots = groups
-        .flat()
+      const rawSlots = groups.flat();
+      const slots = rawSlots
         .map(slotFromBmkg)
         .filter((slot): slot is ForecastSlot => slot !== null);
 
@@ -216,7 +217,8 @@ export async function getForecast(
 
       return {
         location: village,
-        analysisDate: groups[0]?.[0]?.analysis_date ?? null,
+        analysisDate: rawSlots.find((slot) => Boolean(slot.analysis_date))?.analysis_date ?? null,
+        fetchedAt: Date.now(),
         current,
         slots,
         days,
@@ -257,24 +259,29 @@ function mapQuake(item: BmkgQuake): Earthquake {
   };
 }
 
-export async function getEarthquakes() {
-  return cached("earthquakes", EARTHQUAKE_TTL_MS, async () => {
-    const [latestText, feltText] = await Promise.all([
-      fetchText(BMKG_QUAKE),
-      fetchText(BMKG_QUAKE_FELT),
-    ]);
-    const latest = JSON.parse(latestText) as { Infogempa?: { gempa?: BmkgQuake } };
-    const felt = JSON.parse(feltText) as { Infogempa?: { gempa?: BmkgQuake[] } };
+export async function getEarthquakes(options?: { forceRefresh?: boolean }) {
+  return cached(
+    "earthquakes",
+    EARTHQUAKE_TTL_MS,
+    async () => {
+      const [latestText, feltText] = await Promise.all([
+        fetchText(BMKG_QUAKE, options?.forceRefresh),
+        fetchText(BMKG_QUAKE_FELT, options?.forceRefresh),
+      ]);
+      const latest = JSON.parse(latestText) as { Infogempa?: { gempa?: BmkgQuake } };
+      const felt = JSON.parse(feltText) as { Infogempa?: { gempa?: BmkgQuake[] } };
 
-    return {
-      latest: latest.Infogempa?.gempa ? mapQuake(latest.Infogempa.gempa) : null,
-      felt: (felt.Infogempa?.gempa ?? []).slice(0, 5).map(mapQuake),
-      source: {
-        name: "BMKG",
-        url: "https://www.bmkg.go.id/gempabumi/gempabumi-terkini",
-      },
-    };
-  });
+      return {
+        latest: latest.Infogempa?.gempa ? mapQuake(latest.Infogempa.gempa) : null,
+        felt: (felt.Infogempa?.gempa ?? []).slice(0, 5).map(mapQuake),
+        source: {
+          name: "BMKG",
+          url: "https://www.bmkg.go.id/gempabumi/gempabumi-terkini",
+        },
+      };
+    },
+    options?.forceRefresh,
+  );
 }
 
 function decodeXml(value: string) {
@@ -334,14 +341,23 @@ function normalizeName(value: string) {
     .trim();
 }
 
-export async function getWarningsForLocation(location: {
-  desa: string;
-  kecamatan: string;
-  provinsi: string;
-  lat: number;
-  lon: number;
-}): Promise<WeatherWarning[]> {
-  const rss = await cached("nowcast-rss", WARNING_TTL_MS, () => fetchText(BMKG_NOWCAST));
+export async function getWarningsForLocation(
+  location: {
+    desa: string;
+    kecamatan: string;
+    provinsi: string;
+    lat: number;
+    lon: number;
+  },
+  options?: { forceRefresh?: boolean },
+): Promise<WarningsResponse> {
+  const rss = await cached(
+    "nowcast-rss",
+    WARNING_TTL_MS,
+    () => fetchText(BMKG_NOWCAST, options?.forceRefresh),
+    options?.forceRefresh,
+  );
+  const updatedAt = tagValue(rss, "lastBuildDate") || null;
   const items = rssItems(rss);
   const provinceNeedle = normalizeName(location.provinsi);
   const candidates = items.filter((item) => {
@@ -354,7 +370,12 @@ export async function getWarningsForLocation(location: {
     const link = tagValue(item, "link");
     if (!link.startsWith("https://www.bmkg.go.id/alerts/nowcast/")) continue;
     try {
-      const cap = await cached(`cap:${link}`, WARNING_TTL_MS, () => fetchText(link));
+      const cap = await cached(
+        `cap:${link}`,
+        WARNING_TTL_MS,
+        () => fetchText(link, options?.forceRefresh),
+        options?.forceRefresh,
+      );
       const description = tagValue(cap, "description") || tagValue(item, "description");
       const names = normalizeName(description);
       const kecamatan = normalizeName(location.kecamatan);
@@ -382,5 +403,5 @@ export async function getWarningsForLocation(location: {
     }
   }
 
-  return warnings;
+  return { warnings, updatedAt };
 }

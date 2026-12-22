@@ -37,6 +37,7 @@ export type ForecastDay = {
 export type ForecastResponse = {
   location: Village & { timezone: string };
   analysisDate: string | null;
+  fetchedAt: number;
   current: ForecastSlot;
   slots: ForecastSlot[];
   days: ForecastDay[];
@@ -57,6 +58,11 @@ export type WeatherWarning = {
   expires: string | null;
   infographic: string | null;
   url: string;
+};
+
+export type WarningsResponse = {
+  warnings: WeatherWarning[];
+  updatedAt: string | null;
 };
 
 export type Earthquake = {

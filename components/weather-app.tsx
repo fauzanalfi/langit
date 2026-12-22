@@ -2,9 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
+  Clock3,
   Cloud,
   Droplets,
   Eye,
+  Info,
   LocateFixed,
   MapPin,
   Search,
@@ -21,6 +23,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { BmkgInfoDialog } from "@/components/bmkg-info-dialog";
 import { LangitLogo } from "@/components/langit-logo";
 import {
   PwaInstallButton,
@@ -42,6 +45,13 @@ import type {
 import { buildRecommendations } from "@/lib/recommendations";
 import { buildSummary } from "@/lib/summary";
 import { getEarthquakes, getForecast, getWarningsForLocation, isAdm4 } from "@/lib/bmkg";
+import {
+  formatBmkgDateTime,
+  formatRelativeTime,
+  refreshMinuteClock,
+  useMinuteClock,
+  zoneLabel,
+} from "@/lib/bmkg-time";
 import { getSkyScene, themeGradient } from "@/lib/weather-theme";
 import { cn } from "@/lib/utils";
 import {
@@ -69,22 +79,6 @@ function formatDayTime(localDatetime: string) {
     weekday: "short",
     hour: "2-digit",
     minute: "2-digit",
-  }).format(date);
-}
-
-function zoneLabel(timeZone: string) {
-  if (timeZone === "Asia/Makassar") return "WITA";
-  if (timeZone === "Asia/Jayapura") return "WIT";
-  return "WIB";
-}
-
-function formatAnalysisDate(value: string, timeZone: string) {
-  const date = new Date(value.endsWith("Z") ? value : `${value}Z`);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("id-ID", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone,
   }).format(date);
 }
 
@@ -125,10 +119,12 @@ function getServerAdm4() {
 export function WeatherApp() {
   const storedAdm4 = useSyncExternalStore(subscribeLocation, getStoredAdm4, getServerAdm4);
   const isOffline = useIsOffline();
+  const nowMs = useMinuteClock();
   const [pickedAdm4, setPickedAdm4] = useState<string | null>(null);
   const adm4 = pickedAdm4 ?? storedAdm4;
   const [forecast, setForecast] = useState<ForecastResponse | null>(null);
   const [warnings, setWarnings] = useState<WeatherWarning[]>([]);
+  const [warningsUpdatedAt, setWarningsUpdatedAt] = useState<string | null>(null);
   const [quakes, setQuakes] = useState<QuakePayload | null>(null);
   const [selected, setSelected] = useState<ForecastSlot | null>(null);
   const [selectedDay, setSelectedDay] = useState<ForecastDay | null>(null);
@@ -136,6 +132,9 @@ export function WeatherApp() {
   const [error, setError] = useState<string | null>(null);
   const [locationNote, setLocationNote] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Village[]>([]);
   const [searching, setSearching] = useState(false);
@@ -189,20 +188,35 @@ export function WeatherApp() {
     };
   }, []);
 
+  const locAdm4 = forecast?.location.adm4 ?? "";
+  const locDesa = forecast?.location.desa ?? "";
+  const locKecamatan = forecast?.location.kecamatan ?? "";
+  const locProvinsi = forecast?.location.provinsi ?? "";
+  const locLat = forecast?.location.lat ?? 0;
+  const locLon = forecast?.location.lon ?? 0;
+
   useEffect(() => {
-    const location = forecast?.location;
-    if (!location) return;
+    if (!locAdm4) return;
     let cancelled = false;
     async function loadWarnings() {
       setWarnings([]);
+      setWarningsUpdatedAt(null);
       try {
-        const nextWarnings = await getWarningsForLocation(location!);
+        const result = await getWarningsForLocation({
+          desa: locDesa,
+          kecamatan: locKecamatan,
+          provinsi: locProvinsi,
+          lat: locLat,
+          lon: locLon,
+        });
         if (!cancelled) {
-          setWarnings(nextWarnings);
+          setWarnings(result.warnings);
+          setWarningsUpdatedAt(result.updatedAt);
         }
       } catch {
         if (!cancelled) {
           setWarnings([]);
+          setWarningsUpdatedAt(null);
         }
       }
     }
@@ -210,7 +224,7 @@ export function WeatherApp() {
     return () => {
       cancelled = true;
     };
-  }, [forecast?.location]);
+  }, [locAdm4, locDesa, locKecamatan, locProvinsi, locLat, locLon]);
 
   useEffect(() => {
     if (!searchOpen) return;
@@ -284,6 +298,53 @@ export function WeatherApp() {
     return `${forecast.location.desa}, ${forecast.location.kotkab}`;
   }, [forecast]);
 
+  const analysisRelative = forecast?.analysisDate
+    ? formatRelativeTime(forecast.analysisDate, nowMs)
+    : null;
+
+  function openBmkgInfo() {
+    refreshMinuteClock();
+    setRefreshError(null);
+    setInfoOpen(true);
+  }
+
+  async function refreshAll() {
+    const targetAdm4 = isAdm4(adm4) ? adm4 : DEFAULT_ADM4;
+    setRefreshing(true);
+    setRefreshError(null);
+    try {
+      const [nextForecast, nextQuakes] = await Promise.all([
+        getForecast(targetAdm4, { forceRefresh: true }),
+        getEarthquakes({ forceRefresh: true }).catch(() => null),
+      ]);
+      setForecast(nextForecast);
+      setSelected((prev) =>
+        prev
+          ? (nextForecast.slots.find((slot) => slot.datetime === prev.datetime) ??
+            nextForecast.current)
+          : nextForecast.current,
+      );
+      setSelectedDay((prev) =>
+        prev ? (nextForecast.days.find((day) => day.date === prev.date) ?? null) : null,
+      );
+      if (nextQuakes) {
+        setQuakes(nextQuakes);
+      }
+      const nextWarnings = await getWarningsForLocation(nextForecast.location, {
+        forceRefresh: true,
+      }).catch(() => null);
+      if (nextWarnings) {
+        setWarnings(nextWarnings.warnings);
+        setWarningsUpdatedAt(nextWarnings.updatedAt);
+      }
+      refreshMinuteClock();
+    } catch {
+      setRefreshError("Gagal memeriksa pembaruan dari BMKG. Coba lagi sesaat lagi.");
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   function chooseVillage(village: Village) {
     storeAdm4(village.adm4);
     setPickedAdm4(village.adm4);
@@ -331,7 +392,7 @@ export function WeatherApp() {
       <WeatherBackdrop scene={skyScene} />
       <div className="relative z-10 mx-auto flex min-h-dvh w-full max-w-5xl flex-col px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6">
         <header className="flex items-center justify-between gap-3">
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
               <LangitLogo className="size-5 shrink-0" />
               <p className="text-sm font-medium tracking-[0.18em] text-white/70">LANGIT</p>
@@ -339,19 +400,29 @@ export function WeatherApp() {
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="mt-1 flex items-center gap-2 text-left"
+              className="mt-1 flex max-w-full items-center gap-2 text-left"
             >
-              <MapPin className="size-4" />
-              <span className="text-lg font-medium">{locationLabel}</span>
+              <MapPin className="size-4 shrink-0" />
+              <span className="truncate text-lg font-medium">{locationLabel}</span>
             </button>
             {forecast ? (
-              <p className="mt-1 text-sm text-white/70">
+              <p className="mt-1 truncate text-sm text-white/70">
                 {forecast.location.kecamatan}, {forecast.location.provinsi}
               </p>
             ) : null}
           </div>
-          <div className="flex gap-2">
+          <div className="flex shrink-0 gap-2">
             <PwaInstallButton />
+            <Button
+              variant="secondary"
+              size="icon-lg"
+              className="rounded-full bg-white/15 text-white hover:bg-white/25"
+              onClick={openBmkgInfo}
+              aria-label="Info pembaruan data BMKG"
+              title="Info pembaruan data BMKG"
+            >
+              <Info />
+            </Button>
             <Button
               variant="secondary"
               size="icon-lg"
@@ -432,6 +503,37 @@ export function WeatherApp() {
                   <p className="mt-2 text-sm text-white/65">
                     Prakiraan BMKG untuk {formatDayTime(active.localDatetime)}. Bukan pengamatan stasiun.
                   </p>
+                  <button
+                    type="button"
+                    onClick={openBmkgInfo}
+                    className="mt-3 inline-flex max-w-full items-center gap-2 rounded-2xl border border-white/15 bg-white/10 px-3.5 py-2 text-left text-xs leading-snug text-white/85 backdrop-blur transition hover:bg-white/20 sm:rounded-full sm:py-1.5"
+                  >
+                    {forecast.analysisDate ? (
+                      <>
+                        <Clock3 className="size-3.5 shrink-0 text-white/75" aria-hidden />
+                        <span className="min-w-0">
+                          Diperbarui BMKG{" "}
+                          <strong className="font-medium text-white">
+                            {formatBmkgDateTime(forecast.analysisDate, forecast.location.timezone)}{" "}
+                            {zoneLabel(forecast.location.timezone)}
+                          </strong>
+                          {analysisRelative ? ` (${analysisRelative})` : ""}
+                          <span aria-hidden className="mx-1.5 text-white/50">
+                            ·
+                          </span>
+                          <span className="inline-flex items-center gap-1 font-medium text-white">
+                            Info
+                            <Info className="size-3.5 shrink-0" aria-hidden />
+                          </span>
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <Info className="size-3.5 shrink-0 text-white/75" aria-hidden />
+                        <span>Data Terbuka BMKG · Info pembaruan</span>
+                      </>
+                    )}
+                  </button>
                 </div>
                 <div className="rounded-3xl bg-white/10 px-4 py-3 text-sm backdrop-blur">
                   <p>Tertinggi {Math.round(Math.max(...rangeTemps))}°</p>
@@ -581,11 +683,28 @@ export function WeatherApp() {
           </p>
           {forecast?.analysisDate ? (
             <p className="mt-1">
-              Prakiraan diproduksi{" "}
-              {formatAnalysisDate(forecast.analysisDate, forecast.location.timezone)}{" "}
-              {zoneLabel(forecast.location.timezone)}.
+              Prakiraan terakhir diperbarui BMKG{" "}
+              {formatBmkgDateTime(forecast.analysisDate, forecast.location.timezone)}{" "}
+              {zoneLabel(forecast.location.timezone)} (diperbarui 2 kali sehari).{" "}
+              <button
+                type="button"
+                onClick={openBmkgInfo}
+                className="underline underline-offset-4 transition hover:text-white"
+              >
+                Info pembaruan
+              </button>
             </p>
-          ) : null}
+          ) : (
+            <p className="mt-1">
+              <button
+                type="button"
+                onClick={openBmkgInfo}
+                className="underline underline-offset-4 transition hover:text-white"
+              >
+                Info pembaruan data BMKG
+              </button>
+            </p>
+          )}
           <p className="mt-3 border-t border-white/15 pt-3 text-white/75">
             Dibuat oleh <span className="font-medium text-white">Fauzan Alfi</span> ·{" "}
             <a
@@ -601,6 +720,19 @@ export function WeatherApp() {
       </div>
 
       <PwaInstallSheet />
+
+      <BmkgInfoDialog
+        open={infoOpen}
+        onOpenChange={setInfoOpen}
+        forecast={forecast}
+        warningsCount={warnings.length}
+        warningsUpdatedAt={warningsUpdatedAt}
+        latestEarthquake={quakes?.latest ?? null}
+        nowMs={nowMs}
+        refreshing={refreshing}
+        refreshError={refreshError}
+        onRefresh={() => void refreshAll()}
+      />
 
       <Sheet open={searchOpen} onOpenChange={setSearchOpen}>
         <SheetContent
