@@ -1,44 +1,190 @@
-# Langit
+<div align="center">
+  <img src="./public/icons/icon-192.png" alt="Logo Langit" width="88" height="88" />
+  <h1>Langit</h1>
+  <p>
+    Aplikasi web cuaca Indonesia (PWA) yang menampilkan prakiraan tingkat kelurahan/desa,
+    peringatan dini cuaca ekstrem, serta informasi gempa bumi dan potensi tsunami dari Data Terbuka BMKG.
+  </p>
 
-Prototype cuaca Indonesia yang menampilkan prakiraan kelurahan, peringatan dini, dan gempa dari data resmi BMKG.
+  <p>
+    <a href="https://github.com/fauzanalfi/langit/actions/workflows/deploy.yml">
+      <img src="https://github.com/fauzanalfi/langit/actions/workflows/deploy.yml/badge.svg" alt="Deploy to GitHub Pages" />
+    </a>
+    <a href="https://nextjs.org/">
+      <img src="https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white" alt="Next.js 16" />
+    </a>
+    <a href="https://www.typescriptlang.org/">
+      <img src="https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white" alt="TypeScript 5" />
+    </a>
+    <a href="./LICENSE">
+      <img src="https://img.shields.io/badge/Lisensi-MIT-2563EB" alt="Lisensi MIT" />
+    </a>
+  </p>
 
-Angka cuaca tidak dihitung sendiri. Aplikasi mengambil:
+  <p>
+    <a href="https://fauzan.ai.id/langit/"><strong>Buka Demo Langsung</strong></a>
+    ·
+    <a href="#fitur-utama">Fitur Utama</a>
+    ·
+    <a href="#sumber-data-dan-arsitektur">Sumber Data</a>
+    ·
+    <a href="#memulai">Memulai</a>
+    ·
+    <a href="#deployment">Deployment</a>
+    ·
+    <a href="#lisensi-dan-atribusi">Lisensi</a>
+  </p>
+</div>
 
-- prakiraan 3 hari tiap 3 jam dari `bmkg.go.id/publik/cuaca`
-- peringatan dini nowcast dari `bmkg.go.id/alerts/nowcast`
-- gempa terbaru dan gempa dirasakan dari `bmkg.go.id/publik/gempa`
+---
 
-Pencarian lokasi memakai kode wilayah kelurahan/desa agar cocok dengan kode `adm4` BMKG. Slot prakiraan yang paling dekat dengan waktu sekarang ditampilkan sebagai kondisi saat ini. Itu prakiraan BMKG, bukan pengamatan stasiun.
+## Tentang Langit
 
-Dari prakiraan yang sama, aplikasi menyusun saran pakaian, payung atau jas hujan, makanan, jemuran, dan aktivitas. Saran itu mengikuti slot yang sedang dipilih dan bukan imbauan resmi BMKG.
+**Langit** menyajikan informasi cuaca dan kegempaan resmi dari **Badan Meteorologi, Klimatologi, dan Geofisika (BMKG)** dalam antarmuka yang ringkas, responsif, dan dapat dipasang sebagai *Progressive Web App* (PWA).
 
-## Menjalankan
+Aplikasi ini dirancang dengan arsitektur **100% statis (*client-side*)**: seluruh data prakiraan cuaca, peringatan dini (*nowcast*), dan gempa bumi diambil langsung oleh peramban pengguna dari endpoint Data Terbuka BMKG tanpa server perantara dan tanpa menghitung angka cuaca sendiri.
+
+> [!IMPORTANT]
+> Langit merupakan aplikasi pendamping berbasis Data Terbuka BMKG dan **bukan kanal peringatan resmi pemerintah**. Dalam kondisi darurat cuaca ekstrem, gempa bumi, atau potensi tsunami, selalu ikuti arahan resmi dari [BMKG](https://www.bmkg.go.id/), [InaTEWS](https://inatews.bmkg.go.id/), dan BPBD setempat.
+
+## Fitur Utama
+
+- **Prakiraan Cuaca Tingkat Kelurahan/Desa**: Prakiraan 3 hari ke depan per interval 3 jam (suhu, kondisi cuaca, kelembapan, kecepatan dan arah angin, tutupan awan, jarak pandang, serta rentang suhu harian) berbasis kode wilayah `adm4` untuk **83.760 kelurahan/desa** di seluruh Indonesia.
+- **Pencarian Wilayah dan Deteksi Lokasi (GPS)**: Pencarian cepat lintas nama desa/kelurahan, kecamatan, kabupaten/kota, hingga provinsi, pintasan 7 kota utama (Jakarta, Bandung, Surabaya, Medan, Denpasar, Makassar, Jayapura), serta pencocokan koordinat GPS perangkat ke kelurahan terdekat.
+- **Peringatan Darurat dan Notifikasi**: Pemantauan otomatis setiap 2 menit selama aplikasi terbuka untuk potensi tsunami (cakupan seluruh Indonesia), gempa bumi signifikan (ambang magnitudo `4.5+`–`6.0+` dan radius `150 km` / `300 km` / `500 km` / semua), serta peringatan dini cuaca ekstrem *nowcast* BMKG (pencocokan nama kecamatan/desa dan poligon koordinat CAP). Dilengkapi notifikasi sistem browser, nada Web Audio, getaran perangkat, peta guncangan (*shakemap*), infografik, serta mode **Simulasi Peringatan** (tsunami, gempa, badai) untuk pengujian aman.
+- **Informasi Gempa Bumi BMKG**: Menampilkan gempa terbaru, daftar gempa M 5,0+, dan gempa dirasakan (skala MMI) beserta estimasi jarak dari lokasi terpilih dan status potensi tsunami.
+- **Saran Harian Kontekstual**: Rekomendasi lokal untuk pakaian, payung/jas hujan, makanan, jemuran, dan aktivitas yang menyesuaikan slot prakiraan yang sedang dipilih.
+- **Indikator Kesegaran Data BMKG**: Menampilkan waktu analisis terakhir BMKG (WIB/WITA/WIT), jadwal pemutakhiran resmi setiap jenis data, serta tombol pemeriksaan ulang manual.
+- **Visual Langit Dinamis**: Latar belakang berbasis HTML5 Canvas (sinar matahari, bintang dan meteor malam, awan berlapis, kabut, hujan miring mengikuti arah/kecepatan angin, hingga kilat badai) yang menyesuaikan kondisi cuaca dan waktu, serta menghormati preferensi aksesibilitas `prefers-reduced-motion`.
+- **PWA dan Dukungan Luring**: Dapat dipasang ke layar utama iOS dan Android (dilengkapi panduan pemasangan interaktif serta deteksi *in-app browser*), dengan *Service Worker* kustom (`public/sw.js`) yang menyimpan aset aplikasi, indeks wilayah, dan data BMKG terakhir untuk akses saat luring.
+
+## Teknologi
+
+| Kategori | Teknologi |
+| --- | --- |
+| Framework | [Next.js 16](https://nextjs.org/) (App Router, Static Export, Turbopack) |
+| Pustaka UI & Bahasa | [React 19](https://react.dev/), [TypeScript 5](https://www.typescriptlang.org/) |
+| Styling & Komponen | [Tailwind CSS 4](https://tailwindcss.com/), [shadcn/ui](https://ui.shadcn.com/) (`base-nova` / `@base-ui/react`), [Lucide Icons](https://lucide.dev/) |
+| PWA & Offline | Web App Manifest (`app/manifest.ts`), Service Worker (`public/sw.js`) |
+| CI/CD & Hosting | GitHub Actions, GitHub Pages |
+
+## Sumber Data dan Arsitektur
+
+Seluruh data diambil langsung dari peramban pengguna ke endpoint publik Data Terbuka BMKG (batas akses publik: 60 permintaan/menit per IP):
+
+| Jenis Data | Endpoint BMKG | Jadwal Pembaruan BMKG | Cache Aplikasi |
+| --- | --- | --- | --- |
+| Prakiraan Cuaca (3 hari, per 3 jam) | `https://www.bmkg.go.id/publik/cuaca/{adm4}` | 2× sehari (siklus 00:00 & 12:00 UTC) | 5 menit |
+| Peringatan Dini Cuaca (*Nowcast* RSS & CAP) | `https://www.bmkg.go.id/alerts/nowcast/id/rss.xml` | *Event-driven* (setiap saat) | 2 menit |
+| Gempa Bumi (Terbaru, M 5,0+, Dirasakan) | `https://www.bmkg.go.id/publik/gempa` (`/m5`, `/dirasakan`) | *Event-driven* (setiap saat) | 2 menit |
+
+**Indeks Wilayah (`public/data/wilayah.json`)**: Berisi 83.760 entri kelurahan/desa beserta kode `adm4` Kemendagri dan titik koordinat yang dibangun dari [`emsifa/api-wilayah-indonesia`](https://github.com/emsifa/api-wilayah-indonesia). Indeks ini **hanya** digunakan untuk pencarian wilayah dan pencocokan koordinat GPS ke kode `adm4` — koordinat tersebut bukan data cuaca BMKG.
+
+Dokumentasi resmi Data Terbuka BMKG:
+- [Prakiraan Cuaca](https://www.bmkg.go.id/data/prakiraan-cuaca)
+- [Peringatan Dini Cuaca (CAP)](https://www.bmkg.go.id/data/cap)
+- [Gempa Bumi](https://www.bmkg.go.id/data/gempabumi)
+
+## Memulai
+
+### Prasyarat
+
+- **Node.js 22** atau lebih baru
+- **npm** (bawaan Node.js)
+
+### Instalasi dan Pengembangan Lokal
 
 ```bash
+git clone https://github.com/fauzanalfi/langit.git
+cd langit
 npm install
 npm run dev
 ```
 
-Buka [http://localhost:3000](http://localhost:3000). Untuk pengembangan lokal, server juga bisa dijalankan di host dan port lain, misalnya:
+Buka [http://localhost:3000](http://localhost:3000) di peramban. Untuk menjalankan server pengembangan di host dan port tertentu, gunakan:
 
 ```bash
 npx next dev -H 127.0.0.1 -p 43147
 ```
 
-## Deploy ke GitHub Pages
+### Skrip yang Tersedia
 
-Aplikasi diekspor sebagai situs statis ke folder `out/` saat menjalankan `npm run build` dan mengambil data BMKG langsung dari peramban. Workflow deployment otomatis tersedia di `.github/workflows/deploy.yml` dan berjalan setiap ada push ke branch `main` (atau manual lewat `workflow_dispatch`).
+| Perintah | Deskripsi |
+| --- | --- |
+| `npm run dev` | Menjalankan server pengembangan lokal Next.js |
+| `npm run build` | Membangun situs statis ke folder `out/` |
+| `npm run lint` | Menjalankan pemeriksaan ESLint |
+| `node scripts/build-wilayah.mjs` | Membangun ulang indeks kelurahan di `public/data/wilayah.json` |
 
-Untuk hosting di subpath (misalnya `/langit`), atur `NEXT_PUBLIC_BASE_PATH` saat build:
+> [!NOTE]
+> Karena `next.config.ts` menggunakan `output: "export"`, hasil build produksi berupa berkas statis di folder `out/` yang dapat dipratinjau secara lokal menggunakan server statis apa pun (misalnya `npx serve out`).
+
+## Variabel Lingkungan
+
+| Variabel | Wajib | Default | Deskripsi |
+| --- | --- | --- | --- |
+| `NEXT_PUBLIC_BASE_PATH` | Tidak | `""` | Subpath URL saat aplikasi di-hosting bukan di root domain (contoh: `/langit`). Diisi otomatis oleh `actions/configure-pages` saat deploy lewat GitHub Actions. |
+
+## Deployment
+
+### GitHub Pages (Otomatis)
+
+Workflow deployment otomatis tersedia di [`.github/workflows/deploy.yml`](./.github/workflows/deploy.yml) dan berjalan setiap ada push ke branch `main` atau secara manual melalui `workflow_dispatch`.
+
+Alur workflow akan:
+1. Memasang dependensi dengan `npm ci` pada Node.js 22.
+2. Mengambil `base_path` secara otomatis dari `actions/configure-pages` (kompatibel baik untuk subpath proyek maupun domain kustom).
+3. Menjalankan `npm run build` untuk menghasilkan situs statis di `./out` dan memublikasikannya ke GitHub Pages.
+
+### Hosting Statis Lainnya
+
+Untuk deploy ke subpath tertentu (misalnya `/langit`) di penyedia hosting statis lain:
 
 ```bash
 NEXT_PUBLIC_BASE_PATH=/langit npm run build
 ```
 
-Di GitHub Actions, nilai `NEXT_PUBLIC_BASE_PATH` diambil otomatis dari output `actions/configure-pages` sehingga kompatibel baik untuk subpath proyek maupun domain kustom.
+Unggah seluruh isi direktori `out/` ke layanan hosting statis pilihan Anda (HTTPS diperlukan agar fitur PWA, geolokasi GPS, dan notifikasi peramban berfungsi penuh).
 
-## Sumber data
+## Struktur Proyek
 
-Cantumkan BMKG sebagai sumber data. Ketentuan penggunaan ada di [bmkg.go.id/data/prakiraan-cuaca](https://www.bmkg.go.id/data/prakiraan-cuaca).
+```text
+langit/
+├── app/                   # App Router Next.js (layout, halaman utama, manifest PWA, CSS)
+├── components/            # Antarmuka cuaca, dialog info BMKG, peringatan darurat, PWA, backdrop canvas
+│   └── ui/                # Primitif komponen UI (shadcn/ui & Base UI)
+├── lib/                   # Klien Data Terbuka BMKG, evaluasi & notifikasi darurat, rekomendasi, wilayah, tema
+├── public/
+│   ├── data/wilayah.json  # Indeks 83.760 kelurahan/desa (kode adm4 & koordinat)
+│   ├── icons/             # Ikon PWA (192px & 512px, standar & maskable)
+│   └── sw.js              # Service Worker untuk caching aset & dukungan luring
+├── scripts/
+│   └── build-wilayah.mjs  # Skrip pembangkit indeks public/data/wilayah.json
+└── .github/workflows/
+    └── deploy.yml         # Workflow CI/CD build statis & deploy ke GitHub Pages
+```
 
-Indeks nama dan koordinat kelurahan (`public/data/wilayah.json`) dipakai hanya untuk mencari kode wilayah. Koordinat itu bukan data cuaca BMKG.
+## Catatan dan Batasan
+
+- **Prakiraan vs. Pengamatan Stasiun**: Kondisi "saat ini" menampilkan slot prakiraan 3 jam BMKG yang paling dekat dengan waktu sekarang, bukan pembacaan sensor stasiun meteorologi *real-time*.
+- **Saran Harian Bukan Imbauan Resmi**: Rekomendasi pakaian, payung/jas hujan, makanan, jemuran, dan aktivitas disusun secara deterministik di sisi klien berdasarkan slot prakiraan aktif, bukan imbauan resmi BMKG.
+- **Pemantauan Peringatan Latar Belakang**: Karena berjalan tanpa push server, pengecekan peringatan darurat otomatis (tiap 2 menit) hanya aktif selama tab atau aplikasi Langit terbuka.
+- **Notifikasi di iOS**: Peramban di iOS hanya mendukung notifikasi sistem setelah Langit ditambahkan ke Layar Utama (memerlukan iOS 16.4 atau lebih baru).
+
+## Kontribusi
+
+Kontribusi dalam bentuk laporan bug, saran fitur, maupun *pull request* sangat diterima:
+
+1. *Fork* repositori ini dan buat branch baru (`git checkout -b feat/nama-fitur`).
+2. Lakukan perubahan dan pastikan pemeriksaan lolos:
+   ```bash
+   npm run lint
+   npm run build
+   ```
+3. Buat *Pull Request* dengan deskripsi perubahan yang jelas.
+
+## Lisensi dan Atribusi
+
+- **Lisensi**: Dirilis di bawah [Lisensi MIT](./LICENSE) — Hak Cipta © 2026 [Fauzan Alfi](https://github.com/fauzanalfi) ([Threads @fauzanalfi](https://www.threads.com/@fauzanalfi)).
+- **Sumber Data Cuaca, Peringatan Dini & Gempa**: [BMKG (Badan Meteorologi, Klimatologi, dan Geofisika)](https://www.bmkg.go.id/). Setiap penggunaan ulang atau *fork* wajib tetap mencantumkan BMKG sebagai sumber data sesuai ketentuan [Data Terbuka BMKG](https://www.bmkg.go.id/data/prakiraan-cuaca).
+- **Indeks Kode Wilayah**: Kode wilayah Kemendagri melalui [`emsifa/api-wilayah-indonesia`](https://github.com/emsifa/api-wilayah-indonesia).
