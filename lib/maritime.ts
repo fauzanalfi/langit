@@ -1,3 +1,5 @@
+import { fetchWithTimeout } from "@/lib/fetch-timeout";
+
 const OPEN_METEO_MARINE_ENDPOINT = "https://marine-api.open-meteo.com/v1/marine";
 const MARINE_TTL_MS = 30 * 60_000;
 
@@ -62,10 +64,10 @@ export async function getOpenMeteoMarine(
       timezone: tzParam,
     });
 
-    const response = await fetch(
-      `${OPEN_METEO_MARINE_ENDPOINT}?${params.toString()}`,
-      options?.forceRefresh ? { cache: "no-cache" } : undefined,
-    );
+    const response = await fetchWithTimeout(`${OPEN_METEO_MARINE_ENDPOINT}?${params.toString()}`, {
+      cache: options?.forceRefresh ? "no-cache" : undefined,
+      retries: 1,
+    });
     if (!response.ok) {
       throw new Error(`Open-Meteo Marine ${response.status}`);
     }

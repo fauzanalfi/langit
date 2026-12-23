@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const BASE = "https://www.emsifa.com/api-wilayah-indonesia/v2";
-const OUT = path.join(process.cwd(), "public", "data", "wilayah.json");
+const OUT_DIR = path.join(process.cwd(), "public", "data", "wilayah");
 
 async function getJson(url, attempt = 1) {
   const response = await fetch(url, {
@@ -66,15 +66,57 @@ const villages = (
 
 villages.sort((a, b) => a[0].localeCompare(b[0]));
 
-await mkdir(path.dirname(OUT), { recursive: true });
+const provinces = new Map();
+for (const row of villages) {
+  const provinceId = String(row[0]).slice(0, 2);
+  const current = provinces.get(provinceId) ?? {
+    id: provinceId,
+    name: row[4],
+    villages: [],
+    minLat: Number.POSITIVE_INFINITY,
+    maxLat: Number.NEGATIVE_INFINITY,
+    minLon: Number.POSITIVE_INFINITY,
+    maxLon: Number.NEGATIVE_INFINITY,
+  };
+  current.villages.push(row);
+  current.minLat = Math.min(current.minLat, row[5]);
+  current.maxLat = Math.max(current.maxLat, row[5]);
+  current.minLon = Math.min(current.minLon, row[6]);
+  current.maxLon = Math.max(current.maxLon, row[6]);
+  provinces.set(provinceId, current);
+}
+
+await mkdir(OUT_DIR, { recursive: true });
 await writeFile(
-  OUT,
+  path.join(OUT_DIR, "index.json"),
   JSON.stringify({
     source: "Kode wilayah Kemendagri via emsifa/api-wilayah-indonesia, koordinat kelurahan untuk pencarian lokasi",
     updatedAt: new Date().toISOString(),
     count: villages.length,
-    villages,
+    provinces: [...provinces.values()]
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((province) => ({
+        id: province.id,
+        name: province.name,
+        file: `${province.id}.json`,
+        count: province.villages.length,
+        minLat: province.minLat,
+        maxLat: province.maxLat,
+        minLon: province.minLon,
+        maxLon: province.maxLon,
+      })),
   }),
 );
 
-console.log(`Wrote ${villages.length} villages to ${OUT}`);
+for (const province of provinces.values()) {
+  await writeFile(
+    path.join(OUT_DIR, `${province.id}.json`),
+    JSON.stringify({
+      id: province.id,
+      name: province.name,
+      villages: province.villages,
+    }),
+  );
+}
+
+console.log(`Wrote ${villages.length} villages into ${provinces.size} province files`);

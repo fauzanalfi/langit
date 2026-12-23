@@ -458,53 +458,58 @@ export function EmergencyAlertSheet({
             </section>
           ) : null}
 
-          <section className="space-y-2.5 border-t pt-4">
-            <h3 className="text-xs font-medium tracking-wide text-muted-foreground">
-              UJI PERINGATAN
-            </h3>
-            <p className="text-xs text-muted-foreground">
-              Coba tampilan banner, dialog detail, suara, getar, dan notifikasi browser dengan data
-              simulasi yang aman.
-            </p>
-            <div className="grid grid-cols-3 gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="rounded-full text-xs"
-                onClick={() => {
-                  onOpenChange(false);
-                  onSimulateAlert("tsunami");
-                }}
-              >
-                Uji Tsunami
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="rounded-full text-xs"
-                onClick={() => {
-                  onOpenChange(false);
-                  onSimulateAlert("earthquake");
-                }}
-              >
-                Uji Gempa
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="rounded-full text-xs"
-                onClick={() => {
-                  onOpenChange(false);
-                  onSimulateAlert("weather");
-                }}
-              >
-                Uji Badai
-              </Button>
-            </div>
-          </section>
+          <details className="border-t pt-4">
+            <summary className="cursor-pointer text-xs font-medium tracking-wide text-muted-foreground">
+              Opsi lanjutan
+            </summary>
+            <section className="mt-3 space-y-2.5">
+              <h3 className="text-xs font-medium tracking-wide text-muted-foreground">
+                UJI PERINGATAN
+              </h3>
+              <p className="text-xs text-muted-foreground">
+                Coba tampilan banner, dialog detail, suara, getar, dan notifikasi browser dengan data
+                simulasi yang aman.
+              </p>
+              <div className="grid grid-cols-3 gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="rounded-full text-xs"
+                  onClick={() => {
+                    onOpenChange(false);
+                    onSimulateAlert("tsunami");
+                  }}
+                >
+                  Uji Tsunami
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="rounded-full text-xs"
+                  onClick={() => {
+                    onOpenChange(false);
+                    onSimulateAlert("earthquake");
+                  }}
+                >
+                  Uji Gempa
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="rounded-full text-xs"
+                  onClick={() => {
+                    onOpenChange(false);
+                    onSimulateAlert("weather");
+                  }}
+                >
+                  Uji Badai
+                </Button>
+              </div>
+            </section>
+          </details>
 
           <section className="space-y-2 border-t pt-4">
             <h3 className="text-xs font-medium tracking-wide text-muted-foreground">

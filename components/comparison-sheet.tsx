@@ -145,7 +145,7 @@ export function ComparisonSheet({
               >
                 <LayoutPanelTop className="mt-0.5 size-4 shrink-0" aria-hidden />
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold">Pola A · Lengkap</p>
+                  <p className="text-xs font-semibold">Lengkap</p>
                   <p
                     className={cn(
                       "mt-0.5 text-[11px] leading-snug",
@@ -170,7 +170,7 @@ export function ComparisonSheet({
               >
                 <PanelBottomOpen className="mt-0.5 size-4 shrink-0" aria-hidden />
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold">Pola B · Ringkas</p>
+                  <p className="text-xs font-semibold">Ringkas</p>
                   <p
                     className={cn(
                       "mt-0.5 text-[11px] leading-snug",

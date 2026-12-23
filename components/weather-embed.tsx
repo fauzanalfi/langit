@@ -121,7 +121,7 @@ export function WeatherEmbed() {
   const current = forecast?.current ?? null;
   const gradient = current
     ? themeGradient(current.weather, current.localDatetime)
-    : "from-[#1d6fb8] via-[#4aa3dc] to-[#f6d48a]";
+    : "from-[#14548c] via-[#2a74a8] to-[#8a6a2e]";
 
   const surfaceClass = isLight
     ? "bg-white text-slate-900 border border-slate-200"

@@ -123,7 +123,8 @@ export function BmkgInfoDialog({
           <DialogTitle>Info &amp; Sumber Data Cuaca</DialogTitle>
           <DialogDescription>
             Waktu pembaruan terakhir dari BMKG dan pembanding global Open-Meteo beserta jadwal
-            pemutakhiran resminya.
+            pemutakhiran resminya. Langit memakai Data Terbuka BMKG dan bukan kanal peringatan resmi
+            pemerintah.
           </DialogDescription>
         </DialogHeader>
 
@@ -261,7 +262,7 @@ export function BmkgInfoDialog({
             >
               <LayoutPanelTop className="mt-0.5 size-4 shrink-0" aria-hidden />
               <div className="min-w-0">
-                <p className="text-xs font-semibold">Pola A · Lengkap</p>
+                <p className="text-xs font-semibold">Lengkap</p>
                 <p
                   className={cn(
                     "mt-0.5 text-[11px] leading-snug",
@@ -288,7 +289,7 @@ export function BmkgInfoDialog({
             >
               <PanelBottomOpen className="mt-0.5 size-4 shrink-0" aria-hidden />
               <div className="min-w-0">
-                <p className="text-xs font-semibold">Pola B · Ringkas</p>
+                <p className="text-xs font-semibold">Ringkas</p>
                 <p
                   className={cn(
                     "mt-0.5 text-[11px] leading-snug",

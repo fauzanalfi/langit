@@ -1,8 +1,24 @@
 import { withBasePath } from "@/lib/base-path";
+import { fetchWithTimeout } from "@/lib/fetch-timeout";
 import type { Village } from "@/lib/types";
 
-type WilayahFile = {
-  villages: Array<[string, string, string, string, string, number, number]>;
+type VillageRow = [string, string, string, string, string, number, number];
+
+type WilayahIndex = {
+  provinces: Array<{
+    id: string;
+    name: string;
+    file: string;
+    count: number;
+    minLat: number;
+    maxLat: number;
+    minLon: number;
+    maxLon: number;
+  }>;
+};
+
+type ProvinceFile = {
+  villages: VillageRow[];
 };
 
 type IndexedVillage = {
@@ -14,7 +30,8 @@ type IndexedVillage = {
   haystack: string;
 };
 
-const WILAYAH_URL = withBasePath("/data/wilayah.json");
+const WILAYAH_INDEX_URL = withBasePath("/data/wilayah/index.json");
+const GPS_RADIUS_KM = 80;
 
 export const FEATURED_VILLAGES: readonly Village[] = [
   {
@@ -82,7 +99,9 @@ export const FEATURED_VILLAGES: readonly Village[] = [
   },
 ];
 
-let villagesPromise: Promise<IndexedVillage[]> | null = null;
+let indexPromise: Promise<WilayahIndex> | null = null;
+const provincePromises = new Map<string, Promise<IndexedVillage[]>>();
+let allVillagesPromise: Promise<IndexedVillage[]> | null = null;
 
 function normalize(value: string) {
   return value
@@ -93,43 +112,76 @@ function normalize(value: string) {
     .trim();
 }
 
+function indexRows(rows: VillageRow[]): IndexedVillage[] {
+  return rows.map(([adm4, desaName, kecamatanName, kotkabName, provinsiName, lat, lon]) => {
+    const desa = normalize(desaName);
+    const kecamatan = normalize(kecamatanName);
+    const kotkab = normalize(kotkabName);
+    const provinsi = normalize(provinsiName);
+    return {
+      village: {
+        adm4,
+        desa: desaName,
+        kecamatan: kecamatanName,
+        kotkab: kotkabName,
+        provinsi: provinsiName,
+        lat,
+        lon,
+      },
+      desa,
+      kecamatan,
+      kotkab,
+      provinsi,
+      haystack: `${desa} ${kecamatan} ${kotkab} ${provinsi}`,
+    };
+  });
+}
+
+async function fetchJson<T>(url: string): Promise<T> {
+  const response = await fetchWithTimeout(url, { retries: 1 });
+  if (!response.ok) {
+    throw new Error("Indeks wilayah belum siap.");
+  }
+  return (await response.json()) as T;
+}
+
+async function loadIndex() {
+  if (!indexPromise) {
+    indexPromise = fetchJson<WilayahIndex>(WILAYAH_INDEX_URL).catch((error) => {
+      indexPromise = null;
+      throw error;
+    });
+  }
+  return indexPromise;
+}
+
+async function loadProvince(provinceId: string) {
+  const existing = provincePromises.get(provinceId);
+  if (existing) return existing;
+
+  const promise = fetchJson<ProvinceFile>(withBasePath(`/data/wilayah/${provinceId}.json`))
+    .then((parsed) => indexRows(parsed.villages))
+    .catch((error) => {
+      provincePromises.delete(provinceId);
+      throw error;
+    });
+  provincePromises.set(provinceId, promise);
+  return promise;
+}
+
 async function loadIndexedVillages() {
-  if (!villagesPromise) {
-    villagesPromise = fetch(WILAYAH_URL)
-      .then(async (response) => {
-        if (!response.ok) {
-          throw new Error("Indeks wilayah belum siap.");
-        }
-        const parsed = (await response.json()) as WilayahFile;
-        return parsed.villages.map(([adm4, desaName, kecamatanName, kotkabName, provinsiName, lat, lon]) => {
-          const desa = normalize(desaName);
-          const kecamatan = normalize(kecamatanName);
-          const kotkab = normalize(kotkabName);
-          const provinsi = normalize(provinsiName);
-          return {
-            village: {
-              adm4,
-              desa: desaName,
-              kecamatan: kecamatanName,
-              kotkab: kotkabName,
-              provinsi: provinsiName,
-              lat,
-              lon,
-            },
-            desa,
-            kecamatan,
-            kotkab,
-            provinsi,
-            haystack: `${desa} ${kecamatan} ${kotkab} ${provinsi}`,
-          };
-        });
+  if (!allVillagesPromise) {
+    allVillagesPromise = loadIndex()
+      .then(async (index) => {
+        const groups = await Promise.all(index.provinces.map((province) => loadProvince(province.id)));
+        return groups.flat();
       })
       .catch((error) => {
-        villagesPromise = null;
+        allVillagesPromise = null;
         throw error;
       });
   }
-  return villagesPromise;
+  return allVillagesPromise;
 }
 
 export function preloadVillages() {
@@ -137,8 +189,14 @@ export function preloadVillages() {
 }
 
 export async function findVillage(adm4: string) {
-  const villages = await loadIndexedVillages();
-  return villages.find((item) => item.village.adm4 === adm4)?.village ?? null;
+  const provinceId = adm4.slice(0, 2);
+  try {
+    const villages = await loadProvince(provinceId);
+    return villages.find((item) => item.village.adm4 === adm4)?.village ?? null;
+  } catch {
+    const villages = await loadIndexedVillages();
+    return villages.find((item) => item.village.adm4 === adm4)?.village ?? null;
+  }
 }
 
 export async function searchVillages(query: string, limit = 10) {
@@ -179,8 +237,17 @@ function distanceKm(lat1: number, lon1: number, lat2: number, lon2: number) {
   return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-export async function nearestVillage(lat: number, lon: number) {
-  const villages = await loadIndexedVillages();
+function bboxMayContain(lat: number, lon: number, province: WilayahIndex["provinces"][number]) {
+  const pad = 1.2;
+  return (
+    lat >= province.minLat - pad &&
+    lat <= province.maxLat + pad &&
+    lon >= province.minLon - pad &&
+    lon <= province.maxLon + pad
+  );
+}
+
+function nearestFrom(villages: IndexedVillage[], lat: number, lon: number) {
   let best: Village | null = null;
   let bestDistance = Number.POSITIVE_INFINITY;
 
@@ -192,6 +259,18 @@ export async function nearestVillage(lat: number, lon: number) {
     }
   }
 
-  if (!best || bestDistance > 80) return null;
+  if (!best || bestDistance > GPS_RADIUS_KM) return null;
   return { village: best, distanceKm: Number(bestDistance.toFixed(1)) };
+}
+
+export async function nearestVillage(lat: number, lon: number) {
+  const index = await loadIndex();
+  const nearby = index.provinces.filter((province) => bboxMayContain(lat, lon, province));
+  const provinceIds = nearby.length > 0 ? nearby.map((province) => province.id) : index.provinces.map((province) => province.id);
+  const groups = await Promise.all(provinceIds.map((provinceId) => loadProvince(provinceId)));
+  const localMatch = nearestFrom(groups.flat(), lat, lon);
+  if (localMatch || nearby.length === 0) return localMatch;
+
+  const all = await loadIndexedVillages();
+  return nearestFrom(all, lat, lon);
 }

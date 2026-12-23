@@ -1,3 +1,5 @@
+import { fetchWithTimeout } from "@/lib/fetch-timeout";
+
 const RAINVIEWER_MAPS_URL = "https://api.rainviewer.com/public/weather-maps.json";
 const RADAR_TTL_MS = 5 * 60_000;
 
@@ -36,10 +38,10 @@ export async function getRainViewerFrames(options?: {
   }
 
   const promise = (async () => {
-    const response = await fetch(
-      RAINVIEWER_MAPS_URL,
-      options?.forceRefresh ? { cache: "no-cache" } : undefined,
-    );
+    const response = await fetchWithTimeout(RAINVIEWER_MAPS_URL, {
+      cache: options?.forceRefresh ? "no-cache" : undefined,
+      retries: 1,
+    });
     if (!response.ok) {
       throw new Error(`RainViewer ${response.status}`);
     }

@@ -95,7 +95,7 @@ export function ComparisonCard({
           <button
             type="button"
             onClick={onSwitchCompact}
-            title="Ringkaskan ke Pola B (buka perbandingan dari panel)"
+            title="Ringkaskan tampilan pembanding"
             className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/15 px-3 py-1.5 text-xs font-medium text-white/85 transition hover:bg-white/20 hover:text-white"
           >
             <Minimize2 className="size-3.5" aria-hidden />

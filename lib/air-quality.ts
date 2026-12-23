@@ -1,4 +1,5 @@
 import { getBmkgPm25Stations } from "@/lib/bmkg";
+import { fetchWithTimeout } from "@/lib/fetch-timeout";
 import { calculateDistanceKm } from "@/lib/emergency-alerts";
 import type { BmkgPm25Station, Village } from "@/lib/types";
 
@@ -171,10 +172,10 @@ export async function getOpenMeteoAirQuality(
         timeformat: "unixtime",
       });
 
-      const response = await fetch(
-        `${OPEN_METEO_AQ_ENDPOINT}?${params.toString()}`,
-        options?.forceRefresh ? { cache: "no-cache" } : undefined,
-      );
+      const response = await fetchWithTimeout(`${OPEN_METEO_AQ_ENDPOINT}?${params.toString()}`, {
+        cache: options?.forceRefresh ? "no-cache" : undefined,
+        retries: 1,
+      });
       if (!response.ok) {
         throw new Error(`Open-Meteo AQ ${response.status}`);
       }

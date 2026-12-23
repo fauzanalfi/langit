@@ -215,16 +215,31 @@ export function useIsOffline() {
 }
 
 export function PwaRegistrar() {
+  const [updateReady, setUpdateReady] = useState(false);
+
   useEffect(() => {
+    let removeControllerChange: (() => void) | undefined;
+
     if ("serviceWorker" in navigator) {
       const swUrl = withBasePath("/sw.js");
       const scope = withBasePath("/");
+      const hadController = Boolean(navigator.serviceWorker.controller);
 
+      const onControllerChange = () => {
+        if (!hadController) return;
+        setUpdateReady(true);
+      };
+
+      navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
       navigator.serviceWorker
         .register(swUrl, { scope, updateViaCache: "none" })
         .catch(() => {
           // Ignore registration failures in unsupported or restricted browsing contexts.
         });
+
+      removeControllerChange = () => {
+        navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
+      };
     }
 
     function handleBeforeInstallPrompt(event: Event) {
@@ -243,15 +258,30 @@ export function PwaRegistrar() {
     window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
     window.addEventListener("appinstalled", handleAppInstalled);
     return () => {
+      removeControllerChange?.();
       window.removeEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
       window.removeEventListener("appinstalled", handleAppInstalled);
     };
   }, []);
 
-  return null;
+  if (!updateReady) return null;
+
+  return (
+    <div className="fixed inset-x-0 bottom-4 z-50 mx-auto flex w-[min(28rem,calc(100%-2rem))] items-center justify-between gap-3 rounded-2xl border border-white/20 bg-slate-950/90 px-4 py-3 text-sm text-white shadow-lg backdrop-blur">
+      <p>Versi baru Langit siap digunakan.</p>
+      <Button
+        type="button"
+        size="sm"
+        className="rounded-full"
+        onClick={() => window.location.reload()}
+      >
+        Muat ulang
+      </Button>
+    </div>
+  );
 }
 
-export function PwaInstallButton() {
+export function PwaInstallButton({ className }: { className?: string }) {
   const { isHidden } = usePwaInstallState();
 
   if (isHidden) {
@@ -262,7 +292,10 @@ export function PwaInstallButton() {
     <Button
       type="button"
       variant="secondary"
-      className="h-9 w-9 rounded-full bg-white/15 px-0 text-white hover:bg-white/25 sm:w-auto sm:gap-1.5 sm:px-3.5"
+      className={cn(
+        "h-9 w-9 rounded-full bg-white/15 px-0 text-white hover:bg-white/25 sm:w-auto sm:gap-1.5 sm:px-3.5",
+        className,
+      )}
       onClick={() => void triggerInstallAction()}
       aria-label="Tambah Langit ke layar utama"
       title="Tambah ke layar utama"
