@@ -6,9 +6,8 @@ import {
   Droplets,
   ExternalLink,
   Info,
-  LayoutPanelTop,
-  PanelBottomOpen,
   RefreshCw,
+  Settings,
   Scale,
   Sun,
   Wind,
@@ -40,7 +39,7 @@ type ComparisonSheetProps = {
   loading: boolean;
   error: string | null;
   mode: ComparisonDisplayMode;
-  onChangeMode: (mode: ComparisonDisplayMode) => void;
+  onOpenSettings: () => void;
   onSelectSlot: (day: ForecastDay | null, slot: ForecastSlot) => void;
   onRetry: () => void;
 };
@@ -94,7 +93,7 @@ export function ComparisonSheet({
   loading,
   error,
   mode,
-  onChangeMode,
+  onOpenSettings,
   onSelectSlot,
   onRetry,
 }: ComparisonSheetProps) {
@@ -127,61 +126,25 @@ export function ComparisonSheet({
         </SheetHeader>
 
         <div className="space-y-5 px-4 pb-6">
-          <section className="space-y-2.5 rounded-2xl border bg-muted/40 p-3.5">
-            <h3 className="text-xs font-medium tracking-wide text-muted-foreground">
-              TAMPILAN PEMBANDING
-            </h3>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <button
-                type="button"
-                aria-pressed={mode === "inline"}
-                onClick={() => onChangeMode("inline")}
-                className={cn(
-                  "flex items-start gap-2.5 rounded-xl border p-3 text-left transition",
-                  mode === "inline"
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "bg-background text-foreground hover:bg-muted",
-                )}
-              >
-                <LayoutPanelTop className="mt-0.5 size-4 shrink-0" aria-hidden />
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold">Lengkap</p>
-                  <p
-                    className={cn(
-                      "mt-0.5 text-[11px] leading-snug",
-                      mode === "inline" ? "text-primary-foreground/80" : "text-muted-foreground",
-                    )}
-                  >
-                    Kartu pembanding &amp; tanda di linimasa 3 jam (default).
-                  </p>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                aria-pressed={mode === "compact"}
-                onClick={() => onChangeMode("compact")}
-                className={cn(
-                  "flex items-start gap-2.5 rounded-xl border p-3 text-left transition",
-                  mode === "compact"
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "bg-background text-foreground hover:bg-muted",
-                )}
-              >
-                <PanelBottomOpen className="mt-0.5 size-4 shrink-0" aria-hidden />
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold">Ringkas</p>
-                  <p
-                    className={cn(
-                      "mt-0.5 text-[11px] leading-snug",
-                      mode === "compact" ? "text-primary-foreground/80" : "text-muted-foreground",
-                    )}
-                  >
-                    Halaman utama lebih bersih; buka detail lewat panel ini.
-                  </p>
-                </div>
-              </button>
+          <section className="flex items-center justify-between gap-3 rounded-2xl border bg-muted/40 p-3.5">
+            <div className="min-w-0">
+              <h3 className="text-xs font-medium tracking-wide text-muted-foreground">
+                TAMPILAN PEMBANDING
+              </h3>
+              <p className="mt-1 text-sm font-medium text-foreground">
+                {mode === "compact" ? "Ringkas" : "Lengkap"}
+              </p>
             </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="rounded-full"
+              onClick={onOpenSettings}
+            >
+              <Settings className="size-3.5" />
+              Ubah di Pengaturan
+            </Button>
           </section>
 
           <section className="space-y-3">
