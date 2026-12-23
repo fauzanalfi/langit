@@ -6,7 +6,6 @@ import {
   ChevronRight,
   Droplets,
   Info,
-  Minimize2,
   RefreshCw,
   Sun,
   Wind,
@@ -23,7 +22,7 @@ type ComparisonCardProps = {
   error: string | null;
   onRetry: () => void;
   onOpenSheet: () => void;
-  onSwitchCompact: () => void;
+  onOpenSettings: () => void;
 };
 
 function formatHour(localDatetime: string) {
@@ -58,7 +57,7 @@ export function ComparisonCard({
   error,
   onRetry,
   onOpenSheet,
-  onSwitchCompact,
+  onOpenSettings,
 }: ComparisonCardProps) {
   const showUv = Boolean(
     comparison &&
@@ -94,12 +93,11 @@ export function ComparisonCard({
           </button>
           <button
             type="button"
-            onClick={onSwitchCompact}
-            title="Ringkaskan tampilan pembanding"
+            onClick={onOpenSettings}
+            title="Ubah tampilan pembanding di Pengaturan"
             className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-black/15 px-3 py-1.5 text-xs font-medium text-white/85 transition hover:bg-white/20 hover:text-white"
           >
-            <Minimize2 className="size-3.5" aria-hidden />
-            Ringkaskan
+            Pengaturan
           </button>
         </div>
       </div>

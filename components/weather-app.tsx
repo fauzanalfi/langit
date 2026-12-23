@@ -22,6 +22,7 @@ import {
   Route,
   Scale,
   Search,
+  Settings,
   Share2,
   Wind,
 } from "lucide-react";
@@ -49,6 +50,7 @@ import {
   useIsOffline,
 } from "@/components/pwa-controls";
 import { RecommendationPanel } from "@/components/recommendation-panel";
+import { SettingsSheet } from "@/components/settings-sheet";
 import { ShareCardDialog } from "@/components/share-card-dialog";
 import { WeatherBackdrop } from "@/components/weather-backdrop";
 import { WeatherIcon } from "@/components/weather-icon";
@@ -203,6 +205,7 @@ export function WeatherApp() {
   const [infoOpen, setInfoOpen] = useState(false);
   const [comparisonSheetOpen, setComparisonSheetOpen] = useState(false);
   const [alertSheetOpen, setAlertSheetOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [commuteOpen, setCommuteOpen] = useState(false);
   const [embedOpen, setEmbedOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
@@ -1068,7 +1071,10 @@ export function WeatherApp() {
                 className="flex min-w-0 items-center gap-2 text-left"
               >
                 <MapPin className="size-4 shrink-0" />
-                <span className="truncate text-lg font-medium">{locationLabel}</span>
+                <span className="truncate text-lg font-medium sm:hidden">
+                  {forecast?.location.desa ?? locationLabel}
+                </span>
+                <span className="hidden truncate text-lg font-medium sm:inline">{locationLabel}</span>
               </button>
               {forecast ? (
                 <button
@@ -1115,10 +1121,10 @@ export function WeatherApp() {
             <Button
               variant="secondary"
               size="icon-lg"
-              className="relative rounded-full bg-white/15 text-white hover:bg-white/25"
+              className="relative rounded-full bg-white/15 text-white hover:bg-white/25 max-sm:size-8"
               onClick={() => setAlertSheetOpen(true)}
-              aria-label="Pengaturan dan peringatan darurat"
-              title="Pengaturan dan peringatan darurat"
+              aria-label="Peringatan darurat"
+              title="Peringatan darurat"
             >
               {hasAnyAlert || browserAlertsActive ? <BellRing /> : <Bell />}
               {hasCriticalAlert ? (
@@ -1141,6 +1147,16 @@ export function WeatherApp() {
             <Button
               variant="secondary"
               size="icon-lg"
+              className="rounded-full bg-white/15 text-white hover:bg-white/25 max-sm:size-8"
+              onClick={() => setSettingsOpen(true)}
+              aria-label="Pengaturan"
+              title="Pengaturan"
+            >
+              <Settings />
+            </Button>
+            <Button
+              variant="secondary"
+              size="icon-lg"
               className="hidden rounded-full bg-white/15 text-white hover:bg-white/25 sm:inline-flex"
               onClick={openBmkgInfo}
               aria-label="Info pembaruan data BMKG"
@@ -1151,7 +1167,7 @@ export function WeatherApp() {
             <Button
               variant="secondary"
               size="icon-lg"
-              className="rounded-full bg-white/15 text-white hover:bg-white/25"
+              className="rounded-full bg-white/15 text-white hover:bg-white/25 max-sm:size-8"
               onClick={locateMe}
               aria-label="Gunakan lokasi saya"
               title="Gunakan lokasi saya"
@@ -1161,7 +1177,7 @@ export function WeatherApp() {
             <Button
               variant="secondary"
               size="icon-lg"
-              className="rounded-full bg-white/15 text-white hover:bg-white/25"
+              className="rounded-full bg-white/15 text-white hover:bg-white/25 max-sm:size-8"
               onClick={() => setSearchOpen(true)}
               aria-label="Cari lokasi"
             >
@@ -1311,6 +1327,23 @@ export function WeatherApp() {
                   <p className="mt-2 text-sm text-white/80">
                     Prakiraan BMKG untuk {formatDayTime(active.localDatetime, forecast.location.timezone)}. Bukan pengamatan stasiun.
                   </p>
+                  {rangeTemps.length ? (
+                    <p className="mt-3 flex items-center gap-3 text-sm text-white/90 sm:hidden">
+                      <span>
+                        Tertinggi{" "}
+                        <span className="font-medium text-white">
+                          {Math.round(Math.max(...rangeTemps))}°
+                        </span>
+                      </span>
+                      <span className="h-3 w-px bg-white/35" aria-hidden />
+                      <span>
+                        Terendah{" "}
+                        <span className="font-medium text-white">
+                          {Math.round(Math.min(...rangeTemps))}°
+                        </span>
+                      </span>
+                    </p>
+                  ) : null}
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     <button
                       type="button"
@@ -1377,7 +1410,7 @@ export function WeatherApp() {
                     ) : null}
                   </div>
                 </div>
-                <div className="rounded-3xl bg-white/10 px-4 py-3 text-sm backdrop-blur">
+                <div className="hidden rounded-3xl bg-white/10 px-4 py-3 text-sm backdrop-blur sm:block">
                   <p>Tertinggi {Math.round(Math.max(...rangeTemps))}°</p>
                   <p>Terendah {Math.round(Math.min(...rangeTemps))}°</p>
                 </div>
@@ -1500,7 +1533,7 @@ export function WeatherApp() {
                   error={externalError}
                   onRetry={() => setExternalReloadKey((value) => value + 1)}
                   onOpenSheet={() => setComparisonSheetOpen(true)}
-                  onSwitchCompact={() => setComparisonDisplayMode("compact")}
+                  onOpenSettings={() => setSettingsOpen(true)}
                 />
               ) : null}
 
@@ -1822,7 +1855,10 @@ export function WeatherApp() {
         loading={externalLoading}
         error={externalError}
         mode={comparisonMode}
-        onChangeMode={setComparisonDisplayMode}
+        onOpenSettings={() => {
+          setComparisonSheetOpen(false);
+          setSettingsOpen(true);
+        }}
         onSelectSlot={(day, slot) => {
           setSelectedDay(day);
           setSelected(slot);
@@ -1842,9 +1878,17 @@ export function WeatherApp() {
         isOffline={isOffline}
         onCheckNow={() => void checkEmergencyUpdates("manual")}
         onSelectAlert={(alert) => setDetailAlert(alert)}
-        onSimulateAlert={handleSimulateAlert}
+        onOpenSettings={() => setSettingsOpen(true)}
         savedLocationAlerts={savedLocationAlerts}
         onSelectSavedLocation={(loc) => chooseVillage(loc)}
+      />
+
+      <SettingsSheet
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        comparisonMode={comparisonMode}
+        onChangeComparisonMode={setComparisonDisplayMode}
+        onSimulateAlert={handleSimulateAlert}
       />
 
       <EmergencyAlertDialog
@@ -1865,8 +1909,6 @@ export function WeatherApp() {
         externalForecast={externalForecast}
         airQuality={airQuality}
         maritimeForecast={maritimeForecast}
-        comparisonMode={comparisonMode}
-        onChangeComparisonMode={setComparisonDisplayMode}
         warningsCount={warnings.length}
         warningsUpdatedAt={warningsUpdatedAt}
         latestEarthquake={quakes?.latest ?? null}

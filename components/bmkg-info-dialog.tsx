@@ -1,6 +1,6 @@
 "use client";
 
-import { Clock3, Coffee, ExternalLink, LayoutPanelTop, PanelBottomOpen, RefreshCw, X } from "lucide-react";
+import { Clock3, Coffee, ExternalLink, RefreshCw, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,7 +19,6 @@ import {
   zoneLabel,
 } from "@/lib/bmkg-time";
 import type { AirQualityReport } from "@/lib/air-quality";
-import type { ComparisonDisplayMode } from "@/lib/comparison-preferences";
 import type { OpenMeteoForecast } from "@/lib/open-meteo";
 import type { Earthquake, ForecastResponse, MaritimeForecast } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -31,8 +30,6 @@ type BmkgInfoDialogProps = {
   externalForecast: OpenMeteoForecast | null;
   airQuality?: AirQualityReport | null;
   maritimeForecast?: MaritimeForecast | null;
-  comparisonMode: ComparisonDisplayMode;
-  onChangeComparisonMode: (mode: ComparisonDisplayMode) => void;
   warningsCount: number;
   warningsUpdatedAt: string | null;
   latestEarthquake: Earthquake | null;
@@ -59,8 +56,6 @@ export function BmkgInfoDialog({
   externalForecast,
   airQuality,
   maritimeForecast,
-  comparisonMode,
-  onChangeComparisonMode,
   warningsCount,
   warningsUpdatedAt,
   latestEarthquake,
@@ -242,67 +237,6 @@ export function BmkgInfoDialog({
               {refreshError}
             </p>
           ) : null}
-        </section>
-
-        <section className="space-y-2.5 border-t pt-4">
-          <h2 className="text-xs font-medium tracking-wide text-muted-foreground">
-            TAMPILAN PEMBANDING
-          </h2>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <button
-              type="button"
-              aria-pressed={comparisonMode === "inline"}
-              onClick={() => onChangeComparisonMode("inline")}
-              className={cn(
-                "flex items-start gap-2.5 rounded-2xl border p-3 text-left transition",
-                comparisonMode === "inline"
-                  ? "border-primary bg-primary text-primary-foreground"
-                  : "bg-background text-foreground hover:bg-muted",
-              )}
-            >
-              <LayoutPanelTop className="mt-0.5 size-4 shrink-0" aria-hidden />
-              <div className="min-w-0">
-                <p className="text-xs font-semibold">Lengkap</p>
-                <p
-                  className={cn(
-                    "mt-0.5 text-[11px] leading-snug",
-                    comparisonMode === "inline"
-                      ? "text-primary-foreground/80"
-                      : "text-muted-foreground",
-                  )}
-                >
-                  Kartu pembanding &amp; tanda di linimasa (default).
-                </p>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              aria-pressed={comparisonMode === "compact"}
-              onClick={() => onChangeComparisonMode("compact")}
-              className={cn(
-                "flex items-start gap-2.5 rounded-2xl border p-3 text-left transition",
-                comparisonMode === "compact"
-                  ? "border-primary bg-primary text-primary-foreground"
-                  : "bg-background text-foreground hover:bg-muted",
-              )}
-            >
-              <PanelBottomOpen className="mt-0.5 size-4 shrink-0" aria-hidden />
-              <div className="min-w-0">
-                <p className="text-xs font-semibold">Ringkas</p>
-                <p
-                  className={cn(
-                    "mt-0.5 text-[11px] leading-snug",
-                    comparisonMode === "compact"
-                      ? "text-primary-foreground/80"
-                      : "text-muted-foreground",
-                  )}
-                >
-                  Buka perbandingan dari pill &amp; saran harian.
-                </p>
-              </div>
-            </button>
-          </div>
         </section>
 
         <section className="space-y-2.5 border-t pt-4">
