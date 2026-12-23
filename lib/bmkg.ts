@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from "@/lib/fetch-timeout";
 import { formatBmkgLocalDatetime } from "@/lib/local-datetime";
 import { buildSummary } from "@/lib/summary";
 import type {
@@ -117,11 +118,40 @@ export function isAdm4(value: string) {
 }
 
 async function fetchText(url: string, forceRefresh = false) {
-  const response = await fetch(url, forceRefresh ? { cache: "no-cache" } : undefined);
+  const response = await fetchWithTimeout(url, {
+    cache: forceRefresh ? "no-cache" : undefined,
+    retries: 1,
+  });
   if (!response.ok) {
     throw new Error(`BMKG ${response.status}`);
   }
   return response.text();
+}
+
+export function warningMatchesLocation(
+  description: string,
+  polygons: Array<Array<[number, number]>>,
+  location: { desa: string; kecamatan: string; lat: number; lon: number },
+) {
+  const names = normalizeName(description);
+  const kecamatan = normalizeName(location.kecamatan);
+  const desa = normalizeName(location.desa);
+  const named =
+    (kecamatan.length > 2 && names.includes(kecamatan)) ||
+    (desa.length > 2 && names.includes(desa));
+  const inside = polygons.some((polygon) => pointInPolygon(location.lat, location.lon, polygon));
+  return named || inside;
+}
+
+export function isWeatherWarningActive(
+  warning: { expires: string | null; urgency: string },
+  nowMs = Date.now(),
+) {
+  if (warning.urgency === "Past") return false;
+  if (!warning.expires) return true;
+  const expiresMs = Date.parse(warning.expires);
+  if (!Number.isFinite(expiresMs)) return true;
+  return expiresMs > nowMs;
 }
 
 function slotFromBmkg(slot: BmkgSlot): ForecastSlot | null {
@@ -500,16 +530,8 @@ export async function getWarningsForLocation(
         options?.forceRefresh,
       );
       const parsed = capXmlToWarning(cap, item, link, location.provinsi);
-      const names = normalizeName(parsed.warning.description);
-      const kecamatan = normalizeName(location.kecamatan);
-      const desa = normalizeName(location.desa);
-      const named =
-        (kecamatan.length > 2 && names.includes(kecamatan)) ||
-        (desa.length > 2 && names.includes(desa));
-      const inside = parsed.polygons.some((polygon) =>
-        pointInPolygon(location.lat, location.lon, polygon),
-      );
-      if (!named && !inside) continue;
+      if (!warningMatchesLocation(parsed.warning.description, parsed.polygons, location)) continue;
+      if (!isWeatherWarningActive(parsed.warning)) continue;
 
       warnings.push(parsed.warning);
     } catch {
@@ -566,7 +588,11 @@ export async function getActiveNationalWarnings(options?: {
           () => fetchText(link, options?.forceRefresh),
           options?.forceRefresh,
         );
-        return capXmlToWarning(cap, item, link, tagValue(item, "title")).warning;
+        const warning = capXmlToWarning(cap, item, link, tagValue(item, "title")).warning;
+        if (!isWeatherWarningActive(warning)) {
+          throw new Error("Peringatan sudah berakhir");
+        }
+        return warning;
       }),
     );
     for (const res of results) {

@@ -15,15 +15,41 @@ const geistMono = Geist_Mono({
 });
 
 export const viewport: Viewport = {
-  themeColor: "#1d6fb8",
+  themeColor: "#14548c",
   viewportFit: "cover",
 };
 
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim() || "https://fauzan.ai.id/langit/";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
   applicationName: "Langit",
   title: "Langit — Cuaca Indonesia dari BMKG",
   description:
     "Prakiraan cuaca kelurahan di Indonesia, peringatan dini, dan gempa terkini dari data resmi BMKG.",
+  openGraph: {
+    title: "Langit — Cuaca Indonesia dari BMKG",
+    description:
+      "Prakiraan cuaca kelurahan di Indonesia, peringatan dini, dan gempa terkini dari Data Terbuka BMKG.",
+    locale: "id_ID",
+    type: "website",
+    siteName: "Langit",
+    images: [
+      {
+        url: withBasePath("/icons/icon-512.png"),
+        width: 512,
+        height: 512,
+        alt: "Logo Langit",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary",
+    title: "Langit — Cuaca Indonesia dari BMKG",
+    description:
+      "Prakiraan cuaca kelurahan di Indonesia, peringatan dini, dan gempa terkini dari Data Terbuka BMKG.",
+    images: [withBasePath("/icons/icon-512.png")],
+  },
   icons: {
     icon: [
       { url: withBasePath("/favicon.ico"), sizes: "48x48", type: "image/x-icon" },

@@ -56,7 +56,7 @@ Aplikasi ini dirancang dengan arsitektur **100% statis (*client-side*)**: seluru
 - **Peringatan Darurat dan Notifikasi**: Pemantauan otomatis setiap 2 menit selama aplikasi terbuka untuk potensi tsunami (cakupan seluruh Indonesia), gempa bumi signifikan (ambang magnitudo `4.5+`–`6.0+` dan radius `150 km` / `300 km` / `500 km` / semua), serta peringatan dini cuaca ekstrem *nowcast* BMKG (pencocokan nama kecamatan/desa dan poligon koordinat CAP). Dilengkapi notifikasi sistem browser, nada Web Audio, getaran perangkat, peta guncangan (*shakemap*), infografik, serta mode **Simulasi Peringatan** (tsunami, gempa, badai) untuk pengujian aman.
 - **Informasi Gempa Bumi BMKG**: Menampilkan gempa terbaru, daftar gempa M 5,0+, dan gempa dirasakan (skala MMI) beserta estimasi jarak dari lokasi terpilih dan status potensi tsunami.
 - **Saran Harian Kontekstual**: Rekomendasi lokal untuk pakaian, payung/jas hujan, makanan, jemuran, dan aktivitas yang menggabungkan prakiraan BMKG dan pembanding global Open-Meteo (suhu terasa, peluang hujan %, hembusan angin, indeks UV) dengan lencana keyakinan. Tetap kembali ke mode BMKG murni jika pembanding tidak tersedia.
-- **Pembanding Cuaca Global (Open-Meteo)**: Membandingkan prakiraan BMKG dengan model global terbuka (ECMWF IFS, DWD ICON, NOAA GFS) secara adil per jendela 3 jam, dengan dua mode tampilan yang tersimpan otomatis: **Pola A (Default)** — kartu pembanding inline dan indikator perbedaan di linimasa 3 jam — serta **Pola B (Ringkas)** — halaman utama lebih bersih dengan detail perbandingan di panel bawah.
+- **Pembanding Cuaca Global (Open-Meteo)**: Membandingkan prakiraan BMKG dengan model global terbuka (ECMWF IFS, DWD ICON, NOAA GFS) secara adil per jendela 3 jam, dengan dua mode tampilan yang tersimpan otomatis: **Lengkap (default)** — kartu pembanding inline dan indikator perbedaan di linimasa 3 jam — serta **Ringkas** — halaman utama lebih bersih dengan detail perbandingan di panel bawah.
 - **Indikator Kesegaran Data**: Menampilkan waktu analisis terakhir BMKG (WIB/WITA/WIT) dan pembaruan pembanding Open-Meteo, jadwal pemutakhiran resmi setiap jenis data, serta tombol pemeriksaan ulang manual.
 - **Visual Langit Dinamis**: Latar belakang berbasis HTML5 Canvas (sinar matahari, bintang dan meteor malam, awan berlapis, kabut, hujan miring mengikuti arah/kecepatan angin, hingga kilat badai) yang menyesuaikan kondisi cuaca dan waktu, serta menghormati preferensi aksesibilitas `prefers-reduced-motion`.
 - **Multi-Lokasi Tersimpan**: Simpan hingga 6 kelurahan favorit dengan label preset (*Rumah*, *Kantor*, *Orang Tua*, *Kampus*, *Liburan*), lengkapi strip suhu ringkas di bawah header, serta pantau indikator peringatan dini lintas lokasi tersimpan.
@@ -93,7 +93,7 @@ Seluruh data diambil langsung dari peramban pengguna ke endpoint publik Data Ter
 | Peringatan Dini Cuaca (*Nowcast* RSS & CAP) | `https://www.bmkg.go.id/alerts/nowcast/id/rss.xml` | *Event-driven* (setiap saat) | 2 menit |
 | Gempa Bumi (Terbaru, M 5,0+, Dirasakan) | `https://www.bmkg.go.id/publik/gempa` (`/m5`, `/dirasakan`) | *Event-driven* (setiap saat) | 2 menit |
 
-**Indeks Wilayah (`public/data/wilayah.json`)**: Berisi 83.760 entri kelurahan/desa beserta kode `adm4` Kemendagri dan titik koordinat yang dibangun dari [`emsifa/api-wilayah-indonesia`](https://github.com/emsifa/api-wilayah-indonesia). Indeks ini **hanya** digunakan untuk pencarian wilayah dan pencocokan koordinat GPS ke kode `adm4` — koordinat tersebut bukan data cuaca BMKG.
+**Indeks Wilayah (`public/data/wilayah/`)**: Berisi 83.760 entri kelurahan/desa beserta kode `adm4` Kemendagri dan titik koordinat, dipecah per provinsi dan dibangun dari [`emsifa/api-wilayah-indonesia`](https://github.com/emsifa/api-wilayah-indonesia). GPS hanya memuat provinsi di sekitar titik lokasi; pencarian nama tetap memakai seluruh indeks setelah berkas provinsi dimuat. Indeks ini **hanya** digunakan untuk pencarian wilayah dan pencocokan koordinat GPS ke kode `adm4` — koordinat tersebut bukan data cuaca BMKG.
 
 Dokumentasi resmi sumber data:
 - [Prakiraan Cuaca BMKG](https://www.bmkg.go.id/data/prakiraan-cuaca)
@@ -133,7 +133,8 @@ npx next dev -H 127.0.0.1 -p 43147
 | `npm run dev` | Menjalankan server pengembangan lokal Next.js |
 | `npm run build` | Membangun situs statis ke folder `out/` |
 | `npm run lint` | Menjalankan pemeriksaan ESLint |
-| `node scripts/build-wilayah.mjs` | Membangun ulang indeks kelurahan di `public/data/wilayah.json` |
+| `node scripts/build-wilayah.mjs` | Membangun ulang indeks kelurahan di `public/data/wilayah/` |
+| `npm test` | Menjalankan tes unit untuk peringatan, pencocokan CAP, dan waktu BMKG |
 
 > [!NOTE]
 > Karena `next.config.ts` menggunakan `output: "export"`, hasil build produksi berupa berkas statis di folder `out/` yang dapat dipratinjau secara lokal menggunakan server statis apa pun (misalnya `npx serve out`).
@@ -174,11 +175,12 @@ langit/
 │   └── ui/                # Primitif komponen UI (shadcn/ui & Base UI)
 ├── lib/                   # Klien Data Terbuka BMKG, evaluasi & notifikasi darurat, rekomendasi, wilayah, tema
 ├── public/
-│   ├── data/wilayah.json  # Indeks 83.760 kelurahan/desa (kode adm4 & koordinat)
+│   ├── data/wilayah/      # Indeks kelurahan per provinsi (kode adm4 & koordinat)
 │   ├── icons/             # Ikon PWA (192px & 512px, standar & maskable)
 │   └── sw.js              # Service Worker untuk caching aset & dukungan luring
 ├── scripts/
-│   └── build-wilayah.mjs  # Skrip pembangkit indeks public/data/wilayah.json
+│   ├── build-wilayah.mjs  # Skrip pembangkit indeks public/data/wilayah/
+│   └── split-wilayah.mjs  # Memecah indeks lama menjadi berkas per provinsi
 └── .github/workflows/
     └── deploy.yml         # Workflow CI/CD build statis & deploy ke GitHub Pages
 ```

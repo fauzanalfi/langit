@@ -129,22 +129,42 @@
   }
 }
 
+.skip-link {
+  position: absolute;
+  left: 1rem;
+  top: 0.75rem;
+  z-index: 80;
+  transform: translateY(-160%);
+  border-radius: 999px;
+  background: #fff;
+  color: #0f172a;
+  padding: 0.5rem 0.9rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
 @property --sky-from {
   syntax: "<color>";
   inherits: false;
-  initial-value: #1d6fb8;
+  initial-value: #14548c;
 }
 
 @property --sky-via {
   syntax: "<color>";
   inherits: false;
-  initial-value: #4aa3dc;
+  initial-value: #2a74a8;
 }
 
 @property --sky-to {
   syntax: "<color>";
   inherits: false;
-  initial-value: #f6d48a;
+  initial-value: #8a6a2e;
 }
 
 .sky-gradient {

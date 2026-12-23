@@ -1,5 +1,5 @@
-const SHELL_CACHE = "langit-shell-v4";
-const DATA_CACHE = "langit-data-v1";
+const SHELL_CACHE = "langit-shell-v5";
+const DATA_CACHE = "langit-data-v2";
 const KEEP_CACHES = new Set([SHELL_CACHE, DATA_CACHE]);
 
 function getScopeUrl() {
@@ -174,7 +174,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (url.origin === scopeUrl.origin && url.pathname.endsWith("/data/wilayah.json")) {
+  if (url.origin === scopeUrl.origin && url.pathname.includes("/data/wilayah/")) {
     event.respondWith(cacheFirstWithRefresh(request, event));
     return;
   }

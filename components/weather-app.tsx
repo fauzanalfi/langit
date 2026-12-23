@@ -13,9 +13,7 @@ import {
   Clock3,
   Cloud,
   Code2,
-  Coffee,
   Droplets,
-  ExternalLink,
   Eye,
   Info,
   LocateFixed,
@@ -25,20 +23,12 @@ import {
   Scale,
   Search,
   Share2,
-  Trash2,
   Wind,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { LocationSearchSheet } from "@/components/location-search-sheet";
 import { BmkgInfoDialog } from "@/components/bmkg-info-dialog";
 import { CommuteSheet } from "@/components/commute-sheet";
 import { ComparisonCard } from "@/components/comparison-card";
@@ -62,6 +52,7 @@ import { RecommendationPanel } from "@/components/recommendation-panel";
 import { ShareCardDialog } from "@/components/share-card-dialog";
 import { WeatherBackdrop } from "@/components/weather-backdrop";
 import { WeatherIcon } from "@/components/weather-icon";
+import { WeatherFooter } from "@/components/weather-footer";
 import { WeatherMapSection } from "@/components/weather-map-section";
 import type {
   Earthquake,
@@ -75,7 +66,6 @@ import type {
   WeatherWarning,
 } from "@/lib/types";
 import { getAirQualityForLocation, type AirQualityReport } from "@/lib/air-quality";
-import { withBasePath } from "@/lib/base-path";
 import {
   setComparisonDisplayMode,
   useComparisonDisplayMode,
@@ -84,12 +74,8 @@ import { getOpenMeteoMarine, type OpenMeteoMarineCurrent } from "@/lib/maritime"
 import { getOpenMeteoForecast, type OpenMeteoForecast } from "@/lib/open-meteo";
 import {
   MAX_SAVED_LOCATIONS,
-  removeSavedLocation,
-  SAVED_LABEL_PRESETS,
   saveLocation,
-  updateSavedLocationLabel,
   useSavedLocations,
-  type SavedLocation,
 } from "@/lib/saved-locations";
 import { buildComparisonMap } from "@/lib/weather-comparison";
 import { buildRecommendations } from "@/lib/recommendations";
@@ -129,17 +115,22 @@ import {
   zoneLabel,
 } from "@/lib/bmkg-time";
 import { formatBmkgLocalDatetime } from "@/lib/local-datetime";
+import {
+  buildLocationShareUrl,
+  DEFAULT_ADM4,
+  getServerAdm4,
+  getServerUrlAdm4Snapshot,
+  getStoredAdm4,
+  getUrlAdm4Snapshot,
+  storeAdm4,
+  subscribeLocation,
+  subscribeUrlAdm4,
+  updateUrlAdm4,
+} from "@/lib/location-state";
 import { getSkyScene, themeGradient } from "@/lib/weather-theme";
 import { cn } from "@/lib/utils";
-import {
-  FEATURED_VILLAGES,
-  nearestVillage,
-  preloadVillages,
-  searchVillages,
-} from "@/lib/wilayah";
+import { nearestVillage, preloadVillages, searchVillages } from "@/lib/wilayah";
 
-const STORAGE_KEY = "langit.location";
-const DEFAULT_ADM4 = "31.71.03.1001";
 const ALERT_POLL_INTERVAL_MS = 120_000;
 const VISIBILITY_POLL_COOLDOWN_MS = 45_000;
 
@@ -157,82 +148,6 @@ function formatDayTime(localDatetime: string, timeZone = "Asia/Jakarta") {
     },
     timeZone,
   );
-}
-
-function readStoredAdm4() {
-  try {
-    return localStorage.getItem(STORAGE_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function storeAdm4(adm4: string) {
-  try {
-    localStorage.setItem(STORAGE_KEY, adm4);
-    window.dispatchEvent(new Event("langit-location"));
-  } catch {
-    // Private mode can block storage; the session still works.
-  }
-}
-
-function subscribeLocation(onStoreChange: () => void) {
-  window.addEventListener("storage", onStoreChange);
-  window.addEventListener("langit-location", onStoreChange);
-  return () => {
-    window.removeEventListener("storage", onStoreChange);
-    window.removeEventListener("langit-location", onStoreChange);
-  };
-}
-
-function getStoredAdm4() {
-  return readStoredAdm4() ?? DEFAULT_ADM4;
-}
-
-function getServerAdm4() {
-  return DEFAULT_ADM4;
-}
-
-function subscribeUrlAdm4(onStoreChange: () => void) {
-  window.addEventListener("popstate", onStoreChange);
-  window.addEventListener("langit-url", onStoreChange);
-  return () => {
-    window.removeEventListener("popstate", onStoreChange);
-    window.removeEventListener("langit-url", onStoreChange);
-  };
-}
-
-function getUrlAdm4Snapshot(): string | null {
-  try {
-    const param = new URLSearchParams(window.location.search).get("adm4")?.trim() ?? "";
-    return isAdm4(param) ? param : null;
-  } catch {
-    return null;
-  }
-}
-
-function getServerUrlAdm4Snapshot(): string | null {
-  return null;
-}
-
-function updateUrlAdm4(adm4: string) {
-  try {
-    const nextUrl = `${withBasePath("/")}?adm4=${encodeURIComponent(adm4)}`;
-    if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
-      window.history.pushState(null, "", nextUrl);
-      window.dispatchEvent(new Event("langit-url"));
-    }
-  } catch {
-    // Ignore history API restrictions in sandboxed environments.
-  }
-}
-
-function buildLocationShareUrl(adm4: string): string {
-  const path = `${withBasePath("/")}?adm4=${encodeURIComponent(adm4)}`;
-  if (typeof window === "undefined") {
-    return `https://fauzan.ai.id${path}`;
-  }
-  return `${window.location.origin}${path}`;
 }
 
 type SavedSnapshot = {
@@ -305,6 +220,7 @@ export function WeatherApp() {
   const [locating, setLocating] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const timelineRef = useRef<HTMLDivElement>(null);
+  const forecastRef = useRef<ForecastResponse | null>(null);
   const latestContextRef = useRef({
     location: null as (Village & { timezone: string }) | null,
     prefs: alertPrefs,
@@ -315,6 +231,7 @@ export function WeatherApp() {
   });
 
   useEffect(() => {
+    forecastRef.current = forecast;
     latestContextRef.current = {
       location: forecast?.location ?? null,
       prefs: alertPrefs,
@@ -323,7 +240,7 @@ export function WeatherApp() {
       quakes,
       warnings,
     };
-  }, [forecast?.location, alertPrefs, notificationStatus, lastAlertCheckAt, quakes, warnings]);
+  }, [forecast, alertPrefs, notificationStatus, lastAlertCheckAt, quakes, warnings]);
 
   const notifyIncomingAlerts = useCallback(
     (incoming: EmergencyAlert[], source: "poll" | "initial" | "manual" | "simulation") => {
@@ -369,21 +286,33 @@ export function WeatherApp() {
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     async function load() {
-      setLoading(true);
+      const targetAdm4 = isAdm4(adm4) ? adm4 : DEFAULT_ADM4;
+      const previous = forecastRef.current;
+      const keepingPrevious = previous?.location.adm4 === targetAdm4;
+      if (!keepingPrevious) {
+        setLoading(true);
+        setForecast(null);
+      }
       setError(null);
       try {
-        const targetAdm4 = isAdm4(adm4) ? adm4 : DEFAULT_ADM4;
         const data = await getForecast(targetAdm4, { forceRefresh: reloadKey > 0 });
-        if (cancelled) return;
+        if (cancelled || controller.signal.aborted) return;
         setForecast(data);
         setSelected(data.current);
         setSelectedDay(null);
         storeAdm4(data.location.adm4);
+        setRefreshError(null);
       } catch {
-        if (!cancelled) {
-          setForecast(null);
-          setError("Prakiraan BMKG untuk lokasi ini belum bisa diambil.");
+        if (!cancelled && !controller.signal.aborted) {
+          if (keepingPrevious && previous) {
+            setForecast(previous);
+            setRefreshError("Prakiraan BMKG belum bisa diperbarui. Menampilkan data terakhir.");
+          } else {
+            setForecast(null);
+            setError("Prakiraan BMKG untuk lokasi ini belum bisa diambil.");
+          }
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -392,6 +321,7 @@ export function WeatherApp() {
     load();
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [adm4, reloadKey]);
 
@@ -713,21 +643,39 @@ export function WeatherApp() {
   useEffect(() => {
     if (isOffline) return;
 
-    const intervalId = window.setInterval(() => {
-      void checkEmergencyUpdates("poll");
-    }, ALERT_POLL_INTERVAL_MS);
+    let intervalId: number | null = null;
+
+    const stopPolling = () => {
+      if (intervalId !== null) {
+        window.clearInterval(intervalId);
+        intervalId = null;
+      }
+    };
+
+    const startPolling = () => {
+      if (intervalId !== null || document.visibilityState !== "visible") return;
+      intervalId = window.setInterval(() => {
+        if (document.visibilityState !== "visible") return;
+        void checkEmergencyUpdates("poll");
+      }, ALERT_POLL_INTERVAL_MS);
+    };
 
     const handleVisibilityChange = () => {
-      if (document.visibilityState !== "visible") return;
+      if (document.visibilityState !== "visible") {
+        stopPolling();
+        return;
+      }
+      startPolling();
       const lastCheck = latestContextRef.current.lastCheckAt ?? 0;
       if (Date.now() - lastCheck >= VISIBILITY_POLL_COOLDOWN_MS) {
         void checkEmergencyUpdates("poll");
       }
     };
 
+    startPolling();
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
-      window.clearInterval(intervalId);
+      stopPolling();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [isOffline, checkEmergencyUpdates]);
@@ -776,7 +724,7 @@ export function WeatherApp() {
   const active = selected ?? forecast?.current ?? null;
   const gradient = active
     ? themeGradient(active.weather, active.localDatetime)
-    : "from-[#1d6fb8] via-[#4aa3dc] to-[#f6d48a]";
+    : "from-[#14548c] via-[#2a74a8] to-[#8a6a2e]";
   const skyScene = useMemo(() => getSkyScene(active), [active]);
 
   useEffect(() => {
@@ -1100,12 +1048,18 @@ export function WeatherApp() {
   return (
     <div className={cn("relative min-h-dvh overflow-x-clip bg-linear-to-b text-white", gradient)}>
       <WeatherBackdrop scene={skyScene} />
+      <a href="#konten-utama" className="skip-link">
+        Lewati ke konten
+      </a>
       <div className="relative z-10 mx-auto flex min-h-dvh w-full max-w-5xl flex-col px-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6">
         <header className="flex items-center justify-between gap-3">
           <div className="min-w-0">
+            <h1 className="sr-only">
+              Langit — cuaca {locationLabel}
+            </h1>
             <div className="flex items-center gap-2">
               <LangitLogo className="size-5 shrink-0" />
-              <p className="text-sm font-medium tracking-[0.18em] text-white/70">LANGIT</p>
+              <p className="text-sm font-medium tracking-[0.18em] text-white/80">LANGIT</p>
             </div>
             <div className="mt-1 flex max-w-full items-center gap-1.5">
               <button
@@ -1146,7 +1100,7 @@ export function WeatherApp() {
             ) : null}
           </div>
           <div className="flex shrink-0 gap-1.5 sm:gap-2">
-            <PwaInstallButton />
+            <PwaInstallButton className="hidden sm:inline-flex" />
             <Button
               variant="secondary"
               size="icon-lg"
@@ -1187,7 +1141,7 @@ export function WeatherApp() {
             <Button
               variant="secondary"
               size="icon-lg"
-              className="rounded-full bg-white/15 text-white hover:bg-white/25"
+              className="hidden rounded-full bg-white/15 text-white hover:bg-white/25 sm:inline-flex"
               onClick={openBmkgInfo}
               aria-label="Info pembaruan data BMKG"
               title="Info pembaruan data BMKG"
@@ -1200,6 +1154,7 @@ export function WeatherApp() {
               className="rounded-full bg-white/15 text-white hover:bg-white/25"
               onClick={locateMe}
               aria-label="Gunakan lokasi saya"
+              title="Gunakan lokasi saya"
             >
               <LocateFixed />
             </Button>
@@ -1291,6 +1246,11 @@ export function WeatherApp() {
             {savedFeedback}
           </p>
         ) : null}
+        {refreshError && forecast ? (
+          <p role="status" className="mt-3 text-sm text-white/85">
+            {refreshError}
+          </p>
+        ) : null}
 
         <EmergencyAlertBanner
           alerts={activeAlerts}
@@ -1302,7 +1262,7 @@ export function WeatherApp() {
           }}
         />
 
-        <main className="mt-8 flex flex-1 flex-col">
+        <main id="konten-utama" className="mt-8 flex flex-1 flex-col">
           {loading ? (
             <div className="space-y-4">
               <Skeleton className="h-28 w-48 bg-white/20" />
@@ -1348,7 +1308,7 @@ export function WeatherApp() {
                         : ""}
                     </p>
                   ) : null}
-                  <p className="mt-2 text-sm text-white/65">
+                  <p className="mt-2 text-sm text-white/80">
                     Prakiraan BMKG untuk {formatDayTime(active.localDatetime, forecast.location.timezone)}. Bukan pengamatan stasiun.
                   </p>
                   <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -1464,6 +1424,8 @@ export function WeatherApp() {
                         type="button"
                         data-current={isCurrent}
                         onClick={() => setSelected(slot)}
+                        aria-pressed={isActive}
+                        aria-current={isCurrent ? "true" : undefined}
                         className={cn(
                           "flex min-w-[4.6rem] flex-col items-center rounded-2xl px-3 py-3 text-sm transition",
                           isActive ? "bg-white text-slate-900" : "bg-white/10 text-white hover:bg-white/20",
@@ -1476,7 +1438,7 @@ export function WeatherApp() {
                           className="my-2 size-6"
                         />
                         <span className="text-base font-medium">{Math.round(slot.temperature)}°</span>
-                        <span className={cn("mt-1 text-[11px]", isActive ? "text-slate-500" : "text-white/65")}>
+                        <span className={cn("mt-1 text-[11px]", isActive ? "text-slate-600" : "text-white/80")}>
                           {Math.round(slot.windSpeed)} km/j
                         </span>
                         {showInlineRow ? (
@@ -1631,6 +1593,14 @@ export function WeatherApp() {
               >
                 <Code2 className="size-3.5" aria-hidden />
                 Widget Embed
+              </button>
+              <button
+                type="button"
+                onClick={openBmkgInfo}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/12 px-3.5 py-2 text-xs font-medium text-white backdrop-blur transition hover:bg-white/22 sm:hidden"
+              >
+                <Info className="size-3.5" aria-hidden />
+                Info data
               </button>
             </section>
           ) : null}
@@ -1803,91 +1773,12 @@ export function WeatherApp() {
           <PwaInstallCard />
         </main>
 
-        <footer className="mt-8 text-sm text-white/70">
-          <p>
-            Sumber utama:{" "}
-            <a className="underline underline-offset-4" href="https://www.bmkg.go.id/data/prakiraan-cuaca" target="_blank" rel="noreferrer">
-              BMKG
-            </a>{" "}
-            (Cuaca, Gempa, PM2.5, Maritim). Pembanding, AQI &amp; laut:{" "}
-            <a className="underline underline-offset-4" href="https://open-meteo.com/" target="_blank" rel="noreferrer">
-              Open-Meteo
-            </a>{" "}
-            (CC BY 4.0). Radar:{" "}
-            <a className="underline underline-offset-4" href="https://www.rainviewer.com/" target="_blank" rel="noreferrer">
-              RainViewer
-            </a>
-            . Peta: © Esri.{" "}
-            <button
-              type="button"
-              onClick={() => setComparisonSheetOpen(true)}
-              className="underline underline-offset-4 transition hover:text-white"
-            >
-              Pembanding prakiraan
-            </button>
-            {" · "}
-            <button
-              type="button"
-              onClick={() => setEmbedOpen(true)}
-              className="underline underline-offset-4 transition hover:text-white"
-            >
-              Widget Embed
-            </button>
-          </p>
-          {forecast?.analysisDate ? (
-            <p className="mt-1">
-              Prakiraan terakhir diperbarui BMKG{" "}
-              {formatBmkgDateTime(forecast.analysisDate, forecast.location.timezone)}{" "}
-              {zoneLabel(forecast.location.timezone)} (diperbarui 2 kali sehari).{" "}
-              <button
-                type="button"
-                onClick={openBmkgInfo}
-                className="underline underline-offset-4 transition hover:text-white"
-              >
-                Info pembaruan
-              </button>
-            </p>
-          ) : (
-            <p className="mt-1">
-              <button
-                type="button"
-                onClick={openBmkgInfo}
-                className="underline underline-offset-4 transition hover:text-white"
-              >
-                Info pembaruan data BMKG
-              </button>
-            </p>
-          )}
-          <div className="mt-4 flex flex-col gap-3 rounded-2xl border border-white/15 bg-white/10 px-4 py-3 backdrop-blur sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
-              <p className="font-medium text-white">Langit gratis &amp; bebas iklan mengganggu.</p>
-              <p className="mt-0.5 text-xs text-white/75">
-                Dukung pengembangan dengan traktir kopi lewat Saweria (QRIS, GoPay, OVO, Dana).
-              </p>
-            </div>
-            <a
-              href="https://saweria.co/fauzanalfi"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full bg-white px-4 text-xs font-semibold text-slate-900 transition hover:bg-white/90"
-            >
-              <Coffee className="size-3.5" aria-hidden />
-              Traktir Kopi via Saweria
-              <ExternalLink className="size-3 opacity-70" aria-hidden />
-            </a>
-          </div>
-          <p className="mt-3 border-t border-white/15 pt-3 text-white/75">
-            Dibuat oleh <span className="font-medium text-white">Fauzan Alfi</span> ·{" "}
-            <a
-              className="underline underline-offset-4 transition hover:text-white"
-              href="https://www.threads.com/@fauzanalfi"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Threads (@fauzanalfi)
-            </a>
-          </p>
-        </footer>
+        <WeatherFooter
+          forecast={forecast}
+          onOpenComparison={() => setComparisonSheetOpen(true)}
+          onOpenEmbed={() => setEmbedOpen(true)}
+          onOpenInfo={openBmkgInfo}
+        />
       </div>
 
       <PwaInstallSheet />
@@ -1985,7 +1876,7 @@ export function WeatherApp() {
         onRefresh={() => void refreshAll()}
       />
 
-      <Sheet
+      <LocationSearchSheet
         open={searchOpen}
         onOpenChange={(nextOpen) => {
           setSearchOpen(nextOpen);
@@ -1994,205 +1885,25 @@ export function WeatherApp() {
             setLabelEditorAdm4(null);
           }
         }}
-      >
-        <SheetContent
-          side="bottom"
-          className="mx-auto max-h-[85dvh] max-w-lg overflow-y-auto rounded-t-3xl sm:bottom-6 sm:rounded-3xl"
-        >
-          <SheetHeader>
-            <SheetTitle>Cari lokasi</SheetTitle>
-            <SheetDescription>
-              Prakiraan BMKG tersedia sampai tingkat kelurahan atau desa.
-            </SheetDescription>
-          </SheetHeader>
-          <div className="space-y-4 px-4 pb-6">
-            <section className="space-y-2.5 rounded-2xl border bg-muted/35 p-3">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-medium tracking-wide text-muted-foreground">
-                  LOKASI TERSIMPAN ({savedLocations.length}/{MAX_SAVED_LOCATIONS})
-                </h3>
-                {forecast && !isCurrentSaved ? (
-                  <button
-                    type="button"
-                    onClick={handleSaveCurrentFromSheet}
-                    className="inline-flex items-center gap-1 rounded-full bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground transition hover:bg-primary/90"
-                  >
-                    <Bookmark className="size-3" aria-hidden />
-                    Simpan lokasi saat ini
-                  </button>
-                ) : null}
-              </div>
-
-              {savedFeedback ? (
-                <p className="rounded-xl bg-amber-500/15 px-2.5 py-1.5 text-xs text-foreground">
-                  {savedFeedback}
-                </p>
-              ) : null}
-
-              {savedLocations.length === 0 ? (
-                <p className="text-xs text-muted-foreground">
-                  Belum ada lokasi tersimpan. Simpan hingga {MAX_SAVED_LOCATIONS} kelurahan untuk
-                  memantau cuaca &amp; peringatan di rumah, kantor, atau rumah orang tua.
-                </p>
-              ) : (
-                <ul className="space-y-2">
-                  {savedLocations.map((loc: SavedLocation) => {
-                    const isActiveLoc = loc.adm4 === adm4;
-                    const snap = savedSnapshots[loc.adm4];
-                    const locAlerts = isActiveLoc ? activeAlerts : savedAlertMap.get(loc.adm4) ?? [];
-                    const isEditing = labelEditorAdm4 === loc.adm4;
-
-                    return (
-                      <li
-                        key={loc.adm4}
-                        className="rounded-xl border bg-background p-2.5"
-                      >
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => chooseVillage(loc)}
-                            className="min-w-0 flex-1 text-left"
-                          >
-                            <div className="flex items-center gap-1.5">
-                              {loc.label ? (
-                                <Badge variant="secondary" className="rounded-full text-[10px]">
-                                  {loc.label}
-                                </Badge>
-                              ) : null}
-                              <span className="truncate text-sm font-medium">{loc.desa}</span>
-                              {locAlerts.length > 0 ? (
-                                <span
-                                  className={cn(
-                                    "size-2 shrink-0 rounded-full",
-                                    locAlerts.some((a) => a.severity === "critical")
-                                      ? "bg-red-500"
-                                      : "bg-amber-400",
-                                  )}
-                                  title="Ada peringatan aktif"
-                                />
-                              ) : null}
-                            </div>
-                            <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                              {loc.kecamatan}, {loc.kotkab}
-                              {snap && !isActiveLoc ? ` · ${Math.round(snap.temperature)}°C` : ""}
-                            </p>
-                          </button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 rounded-full px-2 text-[11px]"
-                            onClick={() =>
-                              setLabelEditorAdm4((prev) => (prev === loc.adm4 ? null : loc.adm4))
-                            }
-                          >
-                            Label
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            className="size-7 rounded-full text-muted-foreground hover:text-destructive"
-                            aria-label={`Hapus ${loc.desa} dari lokasi tersimpan`}
-                            onClick={() => {
-                              removeSavedLocation(loc.adm4);
-                              if (labelEditorAdm4 === loc.adm4) setLabelEditorAdm4(null);
-                            }}
-                          >
-                            <Trash2 className="size-3.5" />
-                          </Button>
-                        </div>
-
-                        {isEditing ? (
-                          <div className="mt-2 flex flex-wrap gap-1.5 border-t pt-2">
-                            {SAVED_LABEL_PRESETS.map((preset) => (
-                              <button
-                                key={preset}
-                                type="button"
-                                onClick={() => {
-                                  updateSavedLocationLabel(
-                                    loc.adm4,
-                                    loc.label === preset ? undefined : preset,
-                                  );
-                                  setLabelEditorAdm4(null);
-                                }}
-                                className={cn(
-                                  "rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition",
-                                  loc.label === preset
-                                    ? "border-primary bg-primary text-primary-foreground"
-                                    : "bg-muted/40 text-foreground hover:bg-muted",
-                                )}
-                              >
-                                {preset}
-                              </button>
-                            ))}
-                            {loc.label ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  updateSavedLocationLabel(loc.adm4, undefined);
-                                  setLabelEditorAdm4(null);
-                                }}
-                                className="rounded-full border px-2.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
-                              >
-                                Hapus label
-                              </button>
-                            ) : null}
-                          </div>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </section>
-
-            <Input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Cari kelurahan, kecamatan, atau kota"
-              autoFocus
-            />
-            <Button variant="outline" className="w-full" onClick={locateMe} disabled={locating}>
-              <LocateFixed />
-              {locating ? "Mencari lokasi..." : "Gunakan lokasi saya"}
-            </Button>
-            <div className="flex flex-wrap gap-2">
-              {FEATURED_VILLAGES.map((village) => (
-                <Button key={village.adm4} variant="secondary" size="sm" onClick={() => chooseVillage(village)}>
-                  {village.kotkab.replace("Kota Administrasi ", "").replace("Kota ", "")}
-                </Button>
-              ))}
-            </div>
-            <div className="max-h-72 overflow-y-auto">
-              {query.trim().length < 2 ? (
-                <p className="text-sm text-muted-foreground">Ketik minimal 2 huruf untuk mencari.</p>
-              ) : searching ? (
-                <p className="text-sm text-muted-foreground">Mencari...</p>
-              ) : results.length === 0 ? (
-                <p className="text-sm text-muted-foreground">Tidak ada kelurahan yang cocok.</p>
-              ) : (
-                <ul className="divide-y">
-                  {results.map((village) => (
-                    <li key={village.adm4}>
-                      <button
-                        type="button"
-                        className="flex w-full flex-col py-3 text-left"
-                        onClick={() => chooseVillage(village)}
-                      >
-                        <span className="font-medium">{village.desa}</span>
-                        <span className="text-sm text-muted-foreground">
-                          {village.kecamatan}, {village.kotkab}, {village.provinsi}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
-        </SheetContent>
-      </Sheet>
+        adm4={adm4}
+        forecastAvailable={Boolean(forecast)}
+        isCurrentSaved={isCurrentSaved}
+        savedLocations={savedLocations}
+        savedSnapshots={savedSnapshots}
+        savedAlertMap={savedAlertMap}
+        activeAlerts={activeAlerts}
+        savedFeedback={savedFeedback}
+        labelEditorAdm4={labelEditorAdm4}
+        query={query}
+        results={results}
+        searching={searching}
+        locating={locating}
+        onQueryChange={setQuery}
+        onChooseVillage={chooseVillage}
+        onLocate={locateMe}
+        onSaveCurrent={handleSaveCurrentFromSheet}
+        onLabelEditorChange={setLabelEditorAdm4}
+      />
     </div>
   );
 }

@@ -18,9 +18,9 @@ export type SkyScene = {
 };
 
 const DEFAULT_COLORS: SkyColors = {
-  from: "#1d6fb8",
-  via: "#4aa3dc",
-  to: "#f6d48a",
+  from: "#14548c",
+  via: "#2a74a8",
+  to: "#8a6a2e",
 };
 
 function clamp(value: number, min: number, max: number) {
@@ -54,22 +54,22 @@ export function themeColors(code: number, localDatetime: string): SkyColors {
   if (mood === "rain") {
     return night
       ? { from: "#071526", via: "#12304a", to: "#1b4660" }
-      : { from: "#3d5c73", via: "#4f7388", to: "#6d8ea0" };
+      : { from: "#2f4a5c", via: "#3d5c70", to: "#4a6a7e" };
   }
   if (mood === "fog") {
     return night
       ? { from: "#1a2228", via: "#2c383f", to: "#44545c" }
-      : { from: "#8b9aa3", via: "#a7b4ba", to: "#c5ced2" };
+      : { from: "#3a4c55", via: "#465a64", to: "#526872" };
   }
   if (mood === "cloudy") {
     return night
       ? { from: "#101826", via: "#1c2a3d", to: "#2b3d52" }
-      : { from: "#5d7388", via: "#7d93a6", to: "#a9bcc8" };
+      : { from: "#354858", via: "#425868", to: "#4e6678" };
   }
   if (mood === "partly") {
     return night
       ? { from: "#0b1730", via: "#173056", to: "#244872" }
-      : { from: "#3d7eb5", via: "#6aa7d4", to: "#f0c27a" };
+      : { from: "#24557f", via: "#356f9c", to: "#8a6230" };
   }
   return night
     ? { from: "#050814", via: "#101a38", to: "#1c2d5a" }
@@ -88,26 +88,26 @@ export function themeGradient(code: number, localDatetime: string) {
   if (mood === "rain") {
     return night
       ? "from-[#071526] via-[#12304a] to-[#1b4660]"
-      : "from-[#3d5c73] via-[#4f7388] to-[#6d8ea0]";
+      : "from-[#2f4a5c] via-[#3d5c70] to-[#4a6a7e]";
   }
   if (mood === "fog") {
     return night
       ? "from-[#1a2228] via-[#2c383f] to-[#44545c]"
-      : "from-[#8b9aa3] via-[#a7b4ba] to-[#c5ced2]";
+      : "from-[#3a4c55] via-[#465a64] to-[#526872]";
   }
   if (mood === "cloudy") {
     return night
       ? "from-[#101826] via-[#1c2a3d] to-[#2b3d52]"
-      : "from-[#5d7388] via-[#7d93a6] to-[#a9bcc8]";
+      : "from-[#354858] via-[#425868] to-[#4e6678]";
   }
   if (mood === "partly") {
     return night
       ? "from-[#0b1730] via-[#173056] to-[#244872]"
-      : "from-[#3d7eb5] via-[#6aa7d4] to-[#f0c27a]";
+      : "from-[#24557f] via-[#356f9c] to-[#8a6230]";
   }
   return night
     ? "from-[#050814] via-[#101a38] to-[#1c2d5a]"
-    : "from-[#1d6fb8] via-[#4aa3dc] to-[#f6d48a]";
+    : "from-[#14548c] via-[#2a74a8] to-[#8a6a2e]";
 }
 
 export function getSkyScene(

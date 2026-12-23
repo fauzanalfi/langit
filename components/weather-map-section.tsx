@@ -146,6 +146,8 @@ export function WeatherMapSection({
 
   useEffect(() => {
     if (!playing || frames.length <= 1 || !showRadar) return;
+    const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (motionQuery.matches) return;
     const id = window.setInterval(() => {
       setFrameIndex((prev) => (prev + 1) % frames.length);
     }, 650);

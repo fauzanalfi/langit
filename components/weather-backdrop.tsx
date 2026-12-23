@@ -811,9 +811,9 @@ export function WeatherBackdrop({ scene }: { scene: SkyScene }) {
 
       <div
         className={
-          scene.mood === "fog" && !scene.night
-            ? "absolute inset-0 bg-linear-to-b from-black/15 via-black/5 to-black/20"
-            : "absolute inset-0 bg-linear-to-b from-black/10 via-transparent to-black/20"
+          scene.night
+            ? "absolute inset-0 bg-linear-to-b from-black/20 via-black/10 to-black/30"
+            : "absolute inset-0 bg-linear-to-b from-black/25 via-black/20 to-black/40"
         }
       />
     </div>

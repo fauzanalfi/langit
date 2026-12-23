@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from "@/lib/fetch-timeout";
 import type { WeatherMood } from "@/lib/weather-theme";
 
 export type RainTier = "none" | "light" | "moderate" | "heavy" | "storm";
@@ -189,10 +190,10 @@ export async function getOpenMeteoForecast(
         forecast_days: "5",
       });
 
-      const response = await fetch(
-        `${OPEN_METEO_ENDPOINT}?${params.toString()}`,
-        options?.forceRefresh ? { cache: "no-cache" } : undefined,
-      );
+      const response = await fetchWithTimeout(`${OPEN_METEO_ENDPOINT}?${params.toString()}`, {
+        cache: options?.forceRefresh ? "no-cache" : undefined,
+        retries: 1,
+      });
 
       if (!response.ok) {
         throw new Error(`Open-Meteo ${response.status}`);

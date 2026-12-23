@@ -392,6 +392,11 @@ export function evaluateEmergencyAlerts(input: {
 
   if (preferences.weatherEnabled) {
     for (const warning of warnings) {
+      if (warning.urgency === "Past") continue;
+      if (warning.expires) {
+        const expiresMs = parseIsoMs(warning.expires);
+        if (expiresMs !== null && expiresMs <= nowMs) continue;
+      }
       alerts.push(warningToAlert(warning));
     }
   }
