@@ -1,5 +1,11 @@
 import type { ForecastSlot } from "@/lib/types";
 import type { SlotComparison } from "@/lib/weather-comparison";
+import {
+  actualConditionInfo,
+  actualConditionIsRain,
+  type LocationCalibrationSummary,
+  type WeatherConfirmation,
+} from "@/lib/weather-confirmations";
 import { isNightHour, weatherMood } from "@/lib/weather-theme";
 
 export type AdviceConfidence = {
@@ -13,6 +19,11 @@ export type AdviceCard = {
   title: string;
   detail: string;
   confidence?: AdviceConfidence;
+};
+
+export type RecommendationCalibrationContext = {
+  currentConfirmation?: WeatherConfirmation | null;
+  calibration?: LocationCalibrationSummary | null;
 };
 
 function isRain(code: number) {
@@ -716,11 +727,193 @@ function withAirQualityNote(
   };
 }
 
+const PERSISTENCE_WINDOW_MS = 3.5 * 3_600_000;
+
+function applyCalibrationToRecommendations(
+  cards: AdviceCard[],
+  active: ForecastSlot,
+  activeComparison: SlotComparison | undefined,
+  calibrationContext?: RecommendationCalibrationContext | null,
+): AdviceCard[] {
+  if (!calibrationContext) return cards;
+  const { currentConfirmation, calibration } = calibrationContext;
+
+  let pakaian = cards[0];
+  let hujan = cards[1];
+  const makanan = cards[2];
+  let jemuran = cards[3];
+  let aktivitas = cards[4];
+
+  let hujanOverridden = false;
+  let pakaianAnnotated = false;
+
+  const isCurrentSlotMismatch = Boolean(
+    currentConfirmation &&
+      currentConfirmation.slotDatetime === active.datetime &&
+      currentConfirmation.verdict === "mismatch",
+  );
+
+  if (isCurrentSlotMismatch && currentConfirmation) {
+    const cond = currentConfirmation.actualCondition;
+    if (cond === "storm" || cond === "heavy_rain" || cond === "light_rain") {
+      const condLabel = actualConditionInfo(cond).label.toLowerCase();
+      hujanOverridden = true;
+
+      if (cond === "storm") {
+        hujan = {
+          ...hujan,
+          title: "Pakai jas hujan",
+          detail: `Berdasarkan laporan Anda saat ini (${condLabel}), kondisi lebih berat dari prakiraan ${active.weatherDesc.toLowerCase()}. Hindari payung saat angin atau petir.`,
+          confidence: { tone: "caution", label: "Laporan Anda saat ini" },
+        };
+      } else if (cond === "heavy_rain") {
+        hujan = {
+          ...hujan,
+          title: "Jas hujan lebih aman",
+          detail: `Berdasarkan laporan Anda saat ini (${condLabel}), hujan turun lebih kuat dari prakiraan ${active.weatherDesc.toLowerCase()}. Jas hujan lebih melindungi.`,
+          confidence: { tone: "caution", label: "Laporan Anda saat ini" },
+        };
+      } else {
+        const shouldKeepRaincoat =
+          hujan.title === "Pakai jas hujan" || hujan.title === "Jas hujan lebih aman";
+        hujan = {
+          ...hujan,
+          title: shouldKeepRaincoat ? hujan.title : "Bawa payung",
+          detail: `Berdasarkan laporan Anda saat ini (${condLabel}), siapkan perlindungan meski prakiraan mencatat ${active.weatherDesc.toLowerCase()}.`,
+          confidence: { tone: "caution", label: "Laporan Anda saat ini" },
+        };
+      }
+
+      const alreadyPostponingLaundry =
+        jemuran.title === "Tunda menjemur" ||
+        jemuran.title === "Tunda menjemur atau siapkan penutup" ||
+        jemuran.title === "Jemur besok pagi";
+      if (!alreadyPostponingLaundry) {
+        jemuran = {
+          ...jemuran,
+          title: "Angkat atau tunda jemuran",
+          detail: `Laporan Anda mencatat ${condLabel} saat ini. Amankan jemuran di tempat beratap terlebih dulu.`,
+          confidence: { tone: "caution", label: "Laporan Anda saat ini" },
+        };
+      }
+
+      if (cond === "storm") {
+        aktivitas = {
+          ...aktivitas,
+          title: "Lebih aman di dalam ruangan",
+          detail: `Laporan Anda mencatat ${condLabel} saat ini. Tunda aktivitas luar ruangan sampai kondisi mereda.`,
+          confidence: { tone: "caution", label: "Laporan Anda saat ini" },
+        };
+      } else if (
+        aktivitas.title === "Cocok untuk kegiatan luar" ||
+        aktivitas.title === "Jalan santai masih nyaman" ||
+        aktivitas.title === "Olahraga pagi atau sore"
+      ) {
+        aktivitas = {
+          ...aktivitas,
+          title: "Pilih kegiatan singkat di luar",
+          detail: `Laporan Anda mencatat ${condLabel} saat ini. Pilih aktivitas dekat tempat berteduh.`,
+          confidence: { tone: "caution", label: "Laporan Anda saat ini" },
+        };
+      }
+    } else if (cond !== null && actualConditionIsRain(cond) === false && isRain(active.weather)) {
+      const condLabel = actualConditionInfo(cond).label.toLowerCase();
+      hujanOverridden = true;
+      hujan = {
+        ...hujan,
+        detail: `${hujan.detail} Catatan laporan Anda: saat ini masih ${condLabel}; tetap waspada jika awan kembali menebal.`,
+      };
+    }
+
+    if (currentConfirmation.actualTempFeel === "warmer") {
+      pakaianAnnotated = true;
+      pakaian = {
+        ...pakaian,
+        detail: `${pakaian.detail} Laporan Anda: udara terasa lebih panas dari prakiraan, pilih bahan yang lebih adem.`,
+      };
+    } else if (currentConfirmation.actualTempFeel === "cooler") {
+      pakaianAnnotated = true;
+      pakaian = {
+        ...pakaian,
+        detail: `${pakaian.detail} Laporan Anda: udara terasa lebih dingin dari prakiraan, pertimbangkan lapisan tambahan.`,
+      };
+    }
+  } else if (
+    currentConfirmation &&
+    currentConfirmation.slotDatetime !== active.datetime &&
+    currentConfirmation.verdict === "mismatch" &&
+    actualConditionIsRain(currentConfirmation.actualCondition) === true
+  ) {
+    const activeMs = Date.parse(active.datetime);
+    const confSlotMs = Date.parse(currentConfirmation.slotDatetime);
+    const diffMs = activeMs - confSlotMs;
+    if (Number.isFinite(diffMs) && diffMs > 0 && diffMs <= PERSISTENCE_WINDOW_MS) {
+      if (hujan.title === "Tidak perlu payung" && currentConfirmation.actualCondition) {
+        const condLabel = actualConditionInfo(currentConfirmation.actualCondition).label.toLowerCase();
+        const prevHour = currentConfirmation.localDatetime.slice(11, 16);
+        hujanOverridden = true;
+        hujan = {
+          ...hujan,
+          title: "Sedia payung lipat",
+          detail: `${hujan.detail} Anda melaporkan ${condLabel} pada slot pukul ${prevHour}, sehingga sisa hujan masih mungkin terjadi.`,
+          confidence: { tone: "info", label: "Laporan terbaru Anda" },
+        };
+      }
+    }
+  }
+
+  if (calibration?.isCalibrationActive) {
+    if (!hujanOverridden) {
+      const extProb = activeComparison?.external.precipitationProbability ?? 0;
+      const humidOrCloudy = active.cloudCover >= 65 || active.humidity >= 80 || extProb >= 20;
+
+      if (
+        calibration.rainBias === "underpredicts_rain" &&
+        hujan.title === "Tidak perlu payung" &&
+        humidOrCloudy
+      ) {
+        hujan = {
+          ...hujan,
+          title: "Pertimbangkan payung lipat",
+          detail: `${hujan.detail} Riwayat lokal mencatat hujan ${calibration.missedRainCount} kali saat prakiraan BMKG kering.`,
+          confidence: { tone: "info", label: "Kalibrasi lokal" },
+        };
+      } else if (
+        activeComparison?.rainDisagreement &&
+        (calibration.preferredSource === "open-meteo" || calibration.preferredSource === "bmkg")
+      ) {
+        const betterName = calibration.preferredSource === "open-meteo" ? "Open-Meteo" : "BMKG";
+        hujan = {
+          ...hujan,
+          detail: `${hujan.detail} Di lokasi ini, riwayat Anda (${calibration.comparedCount} laporan) menunjukkan ${betterName} lebih sering sesuai.`,
+        };
+      }
+    }
+
+    if (!pakaianAnnotated) {
+      if (calibration.tempFeelBias === "warmer") {
+        pakaian = {
+          ...pakaian,
+          detail: `${pakaian.detail} Riwayat Anda di sini sering terasa lebih panas dari prakiraan.`,
+        };
+      } else if (calibration.tempFeelBias === "cooler") {
+        pakaian = {
+          ...pakaian,
+          detail: `${pakaian.detail} Riwayat Anda di sini sering terasa lebih dingin dari prakiraan.`,
+        };
+      }
+    }
+  }
+
+  return [pakaian, hujan, makanan, jemuran, aktivitas];
+}
+
 export function buildRecommendations(
   active: ForecastSlot,
   slots: ForecastSlot[],
   comparisons?: ReadonlyMap<string, SlotComparison>,
   airQuality?: { effectivePm25: number | null } | null,
+  calibrationContext?: RecommendationCalibrationContext | null,
 ): AdviceCard[] {
   const upcoming = sameDaySlots(active, slots);
   const activeComparison = comparisons?.get(active.datetime);
@@ -732,11 +925,13 @@ export function buildRecommendations(
     activeComparison?.external.rainTier === "storm";
   const activity = rainOrStorm ? rawActivity : withAirQualityNote(rawActivity, airQuality);
 
-  return [
+  const cards: AdviceCard[] = [
     clothingAdvice(active, activeComparison),
     rainAdvice(active, upcoming, comparisons),
     foodAdvice(active, activeComparison),
     laundryAdvice(active, upcoming, comparisons),
     activity,
   ];
+
+  return applyCalibrationToRecommendations(cards, active, activeComparison, calibrationContext);
 }

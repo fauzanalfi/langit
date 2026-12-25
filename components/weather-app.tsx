@@ -53,6 +53,7 @@ import { RecommendationPanel } from "@/components/recommendation-panel";
 import { SettingsSheet } from "@/components/settings-sheet";
 import { ShareCardDialog } from "@/components/share-card-dialog";
 import { WeatherBackdrop } from "@/components/weather-backdrop";
+import { WeatherConfirmationCard } from "@/components/weather-confirmation-card";
 import { WeatherIcon } from "@/components/weather-icon";
 import { WeatherFooter } from "@/components/weather-footer";
 import { WeatherMapSection } from "@/components/weather-map-section";
@@ -80,6 +81,15 @@ import {
   useSavedLocations,
 } from "@/lib/saved-locations";
 import { buildComparisonMap } from "@/lib/weather-comparison";
+import {
+  clearLocationConfirmations,
+  findSlotConfirmation,
+  removeWeatherConfirmation,
+  saveWeatherConfirmation,
+  summarizeLocationCalibration,
+  useConfirmationCalibrationEnabled,
+  useWeatherConfirmations,
+} from "@/lib/weather-confirmations";
 import { buildRecommendations } from "@/lib/recommendations";
 import { buildSummary } from "@/lib/summary";
 import {
@@ -172,6 +182,8 @@ export function WeatherApp() {
   const alertPrefs = useAlertPreferences();
   const notificationStatus = useNotificationStatus();
   const comparisonMode = useComparisonDisplayMode();
+  const confirmations = useWeatherConfirmations();
+  const calibrationEnabled = useConfirmationCalibrationEnabled();
   const [pickedAdm4, setPickedAdm4] = useState<string | null>(null);
   const adm4 = urlAdm4 ?? pickedAdm4 ?? storedAdm4;
   const [forecast, setForecast] = useState<ForecastResponse | null>(null);
@@ -750,6 +762,34 @@ export function WeatherApp() {
     [forecast?.slots, externalForecast],
   );
   const activeComparison = active ? comparisonMap.get(active.datetime) ?? null : null;
+  const currentComparison = forecast
+    ? comparisonMap.get(forecast.current.datetime) ?? null
+    : null;
+  const currentConfirmation = useMemo(
+    () =>
+      forecast
+        ? findSlotConfirmation(confirmations, forecast.location.adm4, forecast.current.datetime)
+        : null,
+    [confirmations, forecast],
+  );
+  const locationConfirmations = useMemo(
+    () => (forecast ? confirmations.filter((item) => item.adm4 === forecast.location.adm4) : []),
+    [confirmations, forecast],
+  );
+  const locationCalibration = useMemo(
+    () => summarizeLocationCalibration(confirmations, forecast?.location.adm4 ?? ""),
+    [confirmations, forecast?.location.adm4],
+  );
+  const recommendationCalibration = useMemo(
+    () =>
+      calibrationEnabled
+        ? {
+            currentConfirmation,
+            calibration: locationCalibration,
+          }
+        : null,
+    [calibrationEnabled, currentConfirmation, locationCalibration],
+  );
   const hasTimelineDisagreement = useMemo(
     () => daySlots.some((slot) => comparisonMap.get(slot.datetime)?.level === "disagree"),
     [daySlots, comparisonMap],
@@ -757,7 +797,13 @@ export function WeatherApp() {
   const summary = forecast && active ? buildSummary(forecast.slots, active) : "";
   const recommendations =
     forecast && active
-      ? buildRecommendations(active, forecast.slots, comparisonMap, airQuality)
+      ? buildRecommendations(
+          active,
+          forecast.slots,
+          comparisonMap,
+          airQuality,
+          recommendationCalibration,
+        )
       : [];
   const rangeSlots = selectedDay?.slots ?? forecast?.days[0]?.slots ?? [];
   const rangeTemps = rangeSlots.map((slot) => slot.temperature);
@@ -1416,6 +1462,30 @@ export function WeatherApp() {
                 </div>
               </section>
 
+              <WeatherConfirmationCard
+                key={`${forecast.location.adm4}|${forecast.current.datetime}`}
+                location={forecast.location}
+                slot={forecast.current}
+                confirmation={currentConfirmation}
+                recentHistory={locationConfirmations}
+                calibration={locationCalibration}
+                calibrationEnabled={calibrationEnabled}
+                nowMs={nowMs}
+                onSave={(payload) => {
+                  saveWeatherConfirmation({
+                    location: forecast.location,
+                    slot: forecast.current,
+                    comparison: currentComparison,
+                    ...payload,
+                  });
+                }}
+                onRemove={() =>
+                  removeWeatherConfirmation(forecast.location.adm4, forecast.current.datetime)
+                }
+                onClearLocationHistory={() => clearLocationConfirmations(forecast.location.adm4)}
+                onOpenSettings={() => setSettingsOpen(true)}
+              />
+
               <section className="mt-8">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -1513,13 +1583,23 @@ export function WeatherApp() {
               <RecommendationPanel
                 items={recommendations}
                 context={
-                  active.datetime === forecast.current.datetime
-                    ? activeComparison
-                      ? "Untuk slot terdekat · BMKG + Open-Meteo"
-                      : "Untuk slot terdekat · dari BMKG"
-                    : activeComparison
-                      ? `Untuk pukul ${formatHour(active.localDatetime)} · BMKG + Open-Meteo`
-                      : `Untuk pukul ${formatHour(active.localDatetime)} · dari BMKG`
+                  (() => {
+                    const baseContext =
+                      active.datetime === forecast.current.datetime
+                        ? activeComparison
+                          ? "Untuk slot terdekat · BMKG + Open-Meteo"
+                          : "Untuk slot terdekat · dari BMKG"
+                        : activeComparison
+                          ? `Untuk pukul ${formatHour(active.localDatetime)} · BMKG + Open-Meteo`
+                          : `Untuk pukul ${formatHour(active.localDatetime)} · dari BMKG`;
+                    const hasLocalCalibration =
+                      calibrationEnabled &&
+                      (currentConfirmation?.verdict === "mismatch" ||
+                        locationCalibration.isCalibrationActive);
+                    return hasLocalCalibration
+                      ? `${baseContext} · + Riwayat lokal`
+                      : baseContext;
+                  })()
                 }
                 onOpenComparison={
                   activeComparison ? () => setComparisonSheetOpen(true) : undefined
@@ -1529,6 +1609,7 @@ export function WeatherApp() {
               {comparisonMode === "inline" ? (
                 <ComparisonCard
                   comparison={activeComparison}
+                  calibration={calibrationEnabled ? locationCalibration : null}
                   loading={externalLoading}
                   error={externalError}
                   onRetry={() => setExternalReloadKey((value) => value + 1)}
@@ -1852,6 +1933,7 @@ export function WeatherApp() {
         activeSlot={active}
         externalForecast={externalForecast}
         comparisonMap={comparisonMap}
+        calibration={calibrationEnabled ? locationCalibration : null}
         loading={externalLoading}
         error={externalError}
         mode={comparisonMode}

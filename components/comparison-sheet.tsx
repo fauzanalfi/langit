@@ -9,6 +9,7 @@ import {
   RefreshCw,
   Settings,
   Scale,
+  Sparkles,
   Sun,
   Wind,
 } from "lucide-react";
@@ -26,6 +27,10 @@ import type { ComparisonDisplayMode } from "@/lib/comparison-preferences";
 import type { OpenMeteoForecast } from "@/lib/open-meteo";
 import type { ForecastDay, ForecastResponse, ForecastSlot } from "@/lib/types";
 import type { ConsensusLevel, SlotComparison } from "@/lib/weather-comparison";
+import {
+  MIN_CALIBRATION_SAMPLES,
+  type LocationCalibrationSummary,
+} from "@/lib/weather-confirmations";
 import { isNightHour } from "@/lib/weather-theme";
 import { cn } from "@/lib/utils";
 
@@ -36,6 +41,7 @@ type ComparisonSheetProps = {
   activeSlot: ForecastSlot | null;
   externalForecast: OpenMeteoForecast | null;
   comparisonMap: ReadonlyMap<string, SlotComparison>;
+  calibration?: LocationCalibrationSummary | null;
   loading: boolean;
   error: string | null;
   mode: ComparisonDisplayMode;
@@ -90,6 +96,7 @@ export function ComparisonSheet({
   activeSlot,
   externalForecast,
   comparisonMap,
+  calibration,
   loading,
   error,
   mode,
@@ -293,6 +300,24 @@ export function ComparisonSheet({
                     }
                   />
                 </div>
+
+                {calibration?.isCalibrationActive &&
+                calibration.comparedCount >= MIN_CALIBRATION_SAMPLES &&
+                calibration.preferredSource ? (
+                  <p className="flex items-start gap-2 rounded-2xl border border-sky-500/25 bg-sky-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-foreground">
+                    <Sparkles
+                      className="mt-0.5 size-3.5 shrink-0 text-sky-600 dark:text-sky-400"
+                      aria-hidden
+                    />
+                    <span>
+                      {calibration.preferredSource === "open-meteo"
+                        ? `Kalibrasi lokal (${calibration.comparedCount} konfirmasi): Open-Meteo lebih sering sesuai di lokasi ini (${calibration.externalConditionScore}% vs BMKG ${calibration.bmkgConditionScore}%).`
+                        : calibration.preferredSource === "bmkg"
+                          ? `Kalibrasi lokal (${calibration.comparedCount} konfirmasi): BMKG lebih sering sesuai di lokasi ini (${calibration.bmkgConditionScore}% vs Open-Meteo ${calibration.externalConditionScore}%).`
+                          : `Kalibrasi lokal (${calibration.comparedCount} konfirmasi): akurasi BMKG (${calibration.bmkgConditionScore}%) dan Open-Meteo (${calibration.externalConditionScore}%) seimbang.`}
+                    </span>
+                  </p>
+                ) : null}
               </div>
             ) : (
               <p className="text-xs text-muted-foreground">

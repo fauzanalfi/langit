@@ -7,17 +7,23 @@ import {
   Droplets,
   Info,
   RefreshCw,
+  Sparkles,
   Sun,
   Wind,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { WeatherIcon } from "@/components/weather-icon";
 import type { ConsensusLevel, SlotComparison } from "@/lib/weather-comparison";
+import {
+  MIN_CALIBRATION_SAMPLES,
+  type LocationCalibrationSummary,
+} from "@/lib/weather-confirmations";
 import { isNightHour } from "@/lib/weather-theme";
 import { cn } from "@/lib/utils";
 
 type ComparisonCardProps = {
   comparison: SlotComparison | null;
+  calibration?: LocationCalibrationSummary | null;
   loading: boolean;
   error: string | null;
   onRetry: () => void;
@@ -53,6 +59,7 @@ function bannerMeta(level: ConsensusLevel) {
 
 export function ComparisonCard({
   comparison,
+  calibration,
   loading,
   error,
   onRetry,
@@ -236,6 +243,20 @@ export function ComparisonCard({
               </div>
             </article>
           </div>
+          {calibration?.isCalibrationActive &&
+          calibration.comparedCount >= MIN_CALIBRATION_SAMPLES &&
+          calibration.preferredSource ? (
+            <p className="mt-3 flex items-start gap-1.5 rounded-2xl bg-black/15 px-3 py-2 text-xs leading-snug text-white/85">
+              <Sparkles className="mt-0.5 size-3.5 shrink-0 text-sky-200" aria-hidden />
+              <span>
+                {calibration.preferredSource === "open-meteo"
+                  ? `Berdasarkan ${calibration.comparedCount} konfirmasi Anda di lokasi ini, Open-Meteo lebih sering sesuai (skor ${calibration.externalConditionScore}% vs BMKG ${calibration.bmkgConditionScore}%).`
+                  : calibration.preferredSource === "bmkg"
+                    ? `Berdasarkan ${calibration.comparedCount} konfirmasi Anda di lokasi ini, BMKG lebih sering sesuai (skor ${calibration.bmkgConditionScore}% vs Open-Meteo ${calibration.externalConditionScore}%).`
+                    : `Berdasarkan ${calibration.comparedCount} konfirmasi Anda di lokasi ini, BMKG (${calibration.bmkgConditionScore}%) dan Open-Meteo (${calibration.externalConditionScore}%) cukup seimbang.`}
+              </span>
+            </p>
+          ) : null}
         </>
       ) : null}
     </section>

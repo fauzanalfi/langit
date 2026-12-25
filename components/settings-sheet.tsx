@@ -11,6 +11,8 @@ import {
   Palette,
   PanelBottomOpen,
   Settings,
+  Sparkles,
+  Trash2,
   Volume2,
   Vibrate,
   Waves,
@@ -38,6 +40,12 @@ import {
   useWeatherIconStyle,
   type WeatherIconStyle,
 } from "@/lib/icon-preferences";
+import {
+  clearAllWeatherConfirmations,
+  setConfirmationCalibrationEnabled,
+  useConfirmationCalibrationEnabled,
+  useWeatherConfirmations,
+} from "@/lib/weather-confirmations";
 import { cn } from "@/lib/utils";
 
 type SettingsSheetProps = {
@@ -75,9 +83,12 @@ export function SettingsSheet({
   const prefs = useAlertPreferences();
   const notificationStatus = useNotificationStatus();
   const iconStyle = useWeatherIconStyle();
+  const calibrationEnabled = useConfirmationCalibrationEnabled();
+  const confirmations = useWeatherConfirmations();
   const isIosBrowser = useIsIosBrowser();
   const vibrateSupported = useSyncExternalStore(emptySubscribe, canVibrate, getFalseSnapshot);
   const [requesting, setRequesting] = useState(false);
+  const [confirmingClearAll, setConfirmingClearAll] = useState(false);
 
   async function handleEnableNotifications() {
     setRequesting(true);
@@ -372,6 +383,58 @@ export function SettingsSheet({
                   />
                 </div>
               ) : null}
+            </div>
+          </section>
+
+          <section className="space-y-3">
+            <h3 className="text-xs font-medium tracking-wide text-muted-foreground">
+              KONFIRMASI CUACA
+            </h3>
+            <div className="space-y-3 rounded-2xl border bg-background p-3.5">
+              <SwitchRow
+                icon={<Sparkles className="size-4 text-sky-600 dark:text-sky-400" />}
+                title="Kalibrasi saran dari riwayat konfirmasi"
+                description="Sesuaikan Saran Harian berdasarkan laporan Anda di perangkat ini. Angka resmi BMKG tidak pernah diubah."
+                checked={calibrationEnabled}
+                onToggle={() => setConfirmationCalibrationEnabled(!calibrationEnabled)}
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs">
+                <p className="text-muted-foreground">
+                  {confirmations.length > 0
+                    ? `${confirmations.length} laporan tersimpan lokal di peramban ini.`
+                    : "Belum ada riwayat konfirmasi tersimpan."}
+                </p>
+                {confirmations.length > 0 ? (
+                  <div className="flex items-center gap-1.5">
+                    {confirmingClearAll ? (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmingClearAll(false)}
+                        className="rounded-full px-2.5 py-1 text-xs font-medium text-muted-foreground transition hover:text-foreground"
+                      >
+                        Batal
+                      </button>
+                    ) : null}
+                    <Button
+                      type="button"
+                      variant={confirmingClearAll ? "destructive" : "outline"}
+                      size="sm"
+                      className="rounded-full text-xs"
+                      onClick={() => {
+                        if (!confirmingClearAll) {
+                          setConfirmingClearAll(true);
+                          return;
+                        }
+                        clearAllWeatherConfirmations();
+                        setConfirmingClearAll(false);
+                      }}
+                    >
+                      <Trash2 className="size-3.5" aria-hidden />
+                      {confirmingClearAll ? "Yakin hapus semua?" : "Hapus semua riwayat"}
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
             </div>
           </section>
 
